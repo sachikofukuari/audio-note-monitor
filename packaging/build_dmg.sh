@@ -46,9 +46,9 @@ if [ -f "$STAGE_DIR/$APP_NAME/Contents/Resources/AppIcon.icns" ]; then
   cp "$STAGE_DIR/$APP_NAME/Contents/Resources/AppIcon.icns" "$STAGE_DIR/.VolumeIcon.icns"
 fi
 
-# 2. Compute generous image size (app size + 40 MB headroom) and create writable HFS+ image
+# 2. Compute generous image size (app size + 33% slack + 160 MB HFS+ catalog headroom) and create writable HFS+ image
 APP_MB="$(du -sm "$STAGE_DIR" | awk '{print $1}')"
-IMG_MB=$((APP_MB + 40))
+IMG_MB=$((APP_MB + APP_MB / 3 + 160))
 
 hdiutil create -srcfolder "$STAGE_DIR" \
   -volname "$VOL_NAME" \
@@ -134,9 +134,10 @@ if [ -n "$MOUNT_DEV" ]; then
   MOUNT_DIR=""
 fi
 
-# 4. Compress into final read-only UDZO .dmg
+# 4. Compress into final read-only UDZO .dmg and verify integrity
 hdiutil convert "$RW_DMG" -format UDZO -imagekey zlib-level=9 -o "$DMG_OUT" >/dev/null
 chmod 0644 "$DMG_OUT"
+hdiutil verify "$DMG_OUT"
 
 echo "Built macOS DMG: $DMG_OUT"
 ls -lh "$DMG_OUT"

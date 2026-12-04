@@ -29,14 +29,14 @@
 
 | Platform | Package | Details | Download |
 | :--- | :--- | :--- | :--- |
-| **macOS** (Apple Silicon, macOS 26+) | `Audio-Note-Monitor-macOS.dmg` | Native SwiftUI `.glassEffect()` ARM64 app + Core Audio process tap helper | [Download `.dmg`](https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.0.0/Audio-Note-Monitor-macOS.dmg) |
+| **macOS** (Apple Silicon, macOS 26+) | `Audio-Note-Monitor-macOS.dmg` | **100% self-contained offline installer** (native SwiftUI `.glassEffect()` ARM64 app bundling relocatable Python 3.12, Core Audio tap helper, PyTorch MPS, CREPE, Demucs, FFmpeg, Deno — just drag to Applications) | [Download `.dmg` (488 MB)](https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.0.0/Audio-Note-Monitor-macOS.dmg) |
 | **Windows 10 / 11** (64-bit Installer) | `Audio-Note-Monitor-Windows-Setup.exe` | **100% self-contained offline installer** (bundles PSF-signed Python 3.12, MSVC runtime DLLs, WebView2 Liquid Glass UI, CREPE/PyTorch, Demucs, FFmpeg, Deno) | [Download `Setup.exe`](https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.0.0/Audio-Note-Monitor-Windows-Setup.exe) |
 | **Windows 10 / 11** (No-Install ZIP) | `Audio-Note-Monitor-Windows-Portable.zip` | Same 100% self-contained offline bundle — unzip and run `Audio Note Monitor.exe` | [Download Portable `.zip`](https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.0.0/Audio-Note-Monitor-Windows-Portable.zip) |
 | **Checksums** | `SHA256SUMS.txt` | SHA-256 verification hashes for all release packages | [View `SHA256SUMS.txt`](https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.0.0/SHA256SUMS.txt) |
 
 > [!NOTE]
 > **Platform Notes:**
-> - **macOS:** The native `.app` delegates audio/AI DSP to a local Python 3.12+ environment (`numpy`, `scipy`, `sounddevice`, `soundfile`, `soxr`, `torch`, `torchaudio`, `torchcrepe`, `demucs`, `yt-dlp`). First-time launches outside the Mac App Store require right-click → **Open** (or clearing quarantine) since binaries are ad-hoc signed, plus enabling **Microphone** and **Screen & System Audio Recording** in System Settings for live capture.
+> - **macOS:** Both `Audio-Note-Monitor-macOS.dmg` and the built `Audio Note Monitor.app` bundle every dependency offline — no Homebrew, Python, FFmpeg, or Deno pre-install needed. Drag **Audio Note Monitor.app** into **Applications**. First-time launches outside the Mac App Store require right-click → **Open** (or clearing quarantine) since binaries are ad-hoc signed, plus enabling **Microphone** and **Screen & System Audio Recording** in System Settings for live capture.
 > - **Windows:** Both Windows packages include every dependency offline — no PowerShell downloaders or Python pre-install needed. Because the Windows installer does not yet carry a paid OV/EV publisher certificate, Microsoft Defender SmartScreen may show a one-time **"More info → Run anyway"** prompt on first download (`windows/SIGNING.md` documents how to attach Microsoft Trusted Signing).
 
 ---

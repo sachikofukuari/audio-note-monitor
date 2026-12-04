@@ -23,12 +23,12 @@ public final class PythonBridge: @unchecked Sendable {
         self.onEvent = onEvent
         self.isShuttingDown = false
 
-        let (appRoot, nativeDir) = Self.resolvePaths()
-        let pythonPath = Self.findArm64Python(appRoot: appRoot)
+        let (appRoot, nativeDir, resourceRoot) = Self.resolvePaths()
+        let runtimeSelection = Self.resolvePythonRuntime(appRoot: appRoot, resourceRoot: resourceRoot)
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/arch")
-        proc.arguments = ["-arm64", pythonPath, "-u", "-m", "anm2.bridge.server"]
+        proc.arguments = ["-arm64", runtimeSelection.pythonPath, "-u", "-m", "anm2.bridge.server"]
         proc.currentDirectoryURL = appRoot
 
         var env = ProcessInfo.processInfo.environment
@@ -37,6 +37,26 @@ public final class PythonBridge: @unchecked Sendable {
         env["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"
         let existingPyPath = env["PYTHONPATH"] ?? ""
         env["PYTHONPATH"] = existingPyPath.isEmpty ? appRoot.path : "\(appRoot.path):\(existingPyPath)"
+
+        if let bundledRoot = runtimeSelection.bundledRuntimeRoot {
+            env["PYTHONHOME"] = bundledRoot.path
+            env["PYTHONNOUSERSITE"] = "1"
+            env["ANM2_BUNDLED_RUNTIME"] = "1"
+            let runtimeBin = bundledRoot.appendingPathComponent("bin").path
+            let cliBin = runtimeSelection.cliBinDir?.path
+            var pathPrefixes: [String] = []
+            if let cliBin, !cliBin.isEmpty {
+                pathPrefixes.append(cliBin)
+            }
+            pathPrefixes.append(runtimeBin)
+            let existingPath = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+            env["PATH"] = (pathPrefixes + [existingPath]).filter { !$0.isEmpty }.joined(separator: ":")
+        } else if let cliBin = runtimeSelection.cliBinDir?.path,
+                  FileManager.default.fileExists(atPath: cliBin) {
+            let existingPath = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+            env["PATH"] = existingPath.isEmpty ? cliBin : "\(cliBin):\(existingPath)"
+        }
+
         if let helper = nativeDir?.appendingPathComponent("system-audio-capture"),
            FileManager.default.isExecutableFile(atPath: helper.path) {
             env["AUDIO_NOTE_MONITOR_HELPER"] = helper.path
@@ -168,12 +188,18 @@ public final class PythonBridge: @unchecked Sendable {
         }
     }
 
-    private static func resolvePaths() -> (appRoot: URL, nativeDir: URL?) {
+    private struct RuntimeSelection {
+        let pythonPath: String
+        let bundledRuntimeRoot: URL?
+        let cliBinDir: URL?
+    }
+
+    private static func resolvePaths() -> (appRoot: URL, nativeDir: URL?, resourceRoot: URL?) {
         let fm = FileManager.default
         if let resURL = Bundle.main.resourceURL {
             let bundledApp = resURL.appendingPathComponent("app", isDirectory: true)
             if fm.fileExists(atPath: bundledApp.appendingPathComponent("anm2/bridge/server.py").path) {
-                return (bundledApp, resURL.appendingPathComponent("native", isDirectory: true))
+                return (bundledApp, resURL.appendingPathComponent("native", isDirectory: true), resURL)
             }
         }
 
@@ -188,10 +214,40 @@ public final class PythonBridge: @unchecked Sendable {
         }
         for dir in probeDirs {
             if fm.fileExists(atPath: dir.appendingPathComponent("anm2/bridge/server.py").path) {
-                return (dir, dir.appendingPathComponent("native", isDirectory: true))
+                return (dir, dir.appendingPathComponent("native", isDirectory: true), nil)
             }
         }
-        return (URL(fileURLWithPath: fm.currentDirectoryPath), nil)
+        return (URL(fileURLWithPath: fm.currentDirectoryPath), nil, nil)
+    }
+
+    private static func resolvePythonRuntime(appRoot: URL, resourceRoot: URL?) -> RuntimeSelection {
+        let fm = FileManager.default
+        let resBase = resourceRoot ?? appRoot.deletingLastPathComponent()
+        let cliBinURL = resBase.appendingPathComponent("bin", isDirectory: true)
+        let cliBinDir: URL? = fm.fileExists(atPath: cliBinURL.path) ? cliBinURL : nil
+
+        if let envPy = ProcessInfo.processInfo.environment["ANM2_PYTHON"],
+           !envPy.isEmpty,
+           fm.isExecutableFile(atPath: envPy),
+           probePython(envPy, appRoot: appRoot) {
+            return RuntimeSelection(pythonPath: envPy, bundledRuntimeRoot: nil, cliBinDir: cliBinDir)
+        }
+
+        let bundledRoot = resBase.appendingPathComponent("runtime", isDirectory: true)
+        let bundledPython = bundledRoot.appendingPathComponent("bin/python3")
+        if fm.isExecutableFile(atPath: bundledPython.path) {
+            return RuntimeSelection(
+                pythonPath: bundledPython.path,
+                bundledRuntimeRoot: bundledRoot,
+                cliBinDir: cliBinDir
+            )
+        }
+
+        return RuntimeSelection(
+            pythonPath: findArm64Python(appRoot: appRoot),
+            bundledRuntimeRoot: nil,
+            cliBinDir: cliBinDir
+        )
     }
 
     private static func findArm64Python(appRoot: URL) -> String {

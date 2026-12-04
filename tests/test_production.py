@@ -365,11 +365,20 @@ class TestProductionV2(unittest.TestCase):
 
         app_bundle = PROJECT_ROOT / "Audio Note Monitor.app"
         if app_bundle.exists():
+            res_dir = app_bundle / "Contents" / "Resources"
+            for req in (
+                res_dir / "runtime" / "bin" / "python3",
+                res_dir / "bin" / "ffmpeg",
+                res_dir / "bin" / "ffprobe",
+                res_dir / "bin" / "deno",
+                res_dir / "native" / "system-audio-capture",
+            ):
+                self.assertTrue(req.exists(), msg=f"Missing bundled macOS runtime file: {req}")
             r = subprocess.run(
                 ["codesign", "--verify", "--deep", "--strict", str(app_bundle)],
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=60,
             )
             self.assertEqual(r.returncode, 0, msg=r.stderr + r.stdout)
 
@@ -547,13 +556,17 @@ class TestProductionV2(unittest.TestCase):
     def test_macos_dmg_installer_verified(self) -> None:
         dmg = PROJECT_ROOT / "dist" / "Audio-Note-Monitor-macOS.dmg"
         self.assertTrue(dmg.is_file(), msg=f"Missing macOS DMG installer: {dmg}")
-        self.assertGreater(dmg.stat().st_size, 100_000, msg=f"DMG too small: {dmg}")
+        self.assertGreater(
+            dmg.stat().st_size,
+            100 * 1024 * 1024,
+            msg=f"Self-contained macOS DMG too small (<100MB): {dmg}",
+        )
         if sys.platform == "darwin":
             r = subprocess.run(
                 ["hdiutil", "verify", str(dmg)],
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=120,
             )
             self.assertEqual(r.returncode, 0, msg=r.stderr + r.stdout)
 

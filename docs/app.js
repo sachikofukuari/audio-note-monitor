@@ -23,10 +23,10 @@
   } else if (plat.includes("mac") || ua.includes("macintosh")) {
     if (primaryBtn) {
       primaryBtn.href = MAC_URL;
-      primaryBtn.textContent = "Download for macOS (Apple Silicon .dmg)";
+      primaryBtn.textContent = "Download for macOS (.dmg · 488 MB)";
     }
     if (hint) {
-      hint.textContent = "Detected macOS — highlighted the native SwiftUI Liquid Glass installer.";
+      hint.textContent = "Detected macOS — highlighted the self-contained Apple Silicon Liquid Glass .dmg.";
     }
     cardMac?.classList.add("recommended");
   } else if (hint) {

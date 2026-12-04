@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.metadata
+import importlib.util
 import json
 import logging
 import os
@@ -24,7 +25,7 @@ from dataclasses import dataclass
 
 from packaging.version import Version
 
-from .paths import resolve_ca_bundle, subprocess_window_kwargs
+from .paths import USER_PACKAGES_DIR, resolve_ca_bundle, subprocess_window_kwargs
 from .prefs import load_prefs, save_prefs
 
 logger = logging.getLogger(__name__)
@@ -121,10 +122,18 @@ def _purge_ytdlp_modules() -> None:
     importlib.invalidate_caches()
 
 
+def _is_bundled_runtime() -> bool:
+    if os.environ.get("ANM2_BUNDLED_RUNTIME") == "1":
+        return True
+    exe_norm = sys.executable.replace("\\", "/")
+    return ".app/Contents/Resources/runtime" in exe_norm
+
+
 def upgrade_ytdlp_packages() -> tuple[bool, str]:
     """
-    Upgrade yt-dlp and yt-dlp-ejs via pip, omitting --user inside virtualenvs
-    and retrying cleanly if PEP 668 blocks.
+    Upgrade yt-dlp and yt-dlp-ejs via pip, omitting --user inside virtualenvs,
+    targeting Application Support/packages in bundled runtimes so signed .app bundles
+    stay immutable, and retrying cleanly if PEP 668 blocks.
     Returns (success, output_summary).
     """
     if getattr(sys, "frozen", False):
@@ -136,9 +145,44 @@ def upgrade_ytdlp_packages() -> tuple[bool, str]:
         env.setdefault("SSL_CERT_FILE", ca)
         env.setdefault("PIP_CERT", ca)
 
+    win_kw = subprocess_window_kwargs()
+
+    if _is_bundled_runtime():
+        if importlib.util.find_spec("pip") is None:
+            return False, "Bundled standalone runtime — download a newer release to update bundled libraries."
+        USER_PACKAGES_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            out = subprocess.check_output(
+                [
+                    sys.executable,
+                    "-m",
+                    "pip",
+                    "install",
+                    "--upgrade",
+                    "--no-warn-script-location",
+                    "--target",
+                    str(USER_PACKAGES_DIR),
+                    *UPDATE_PACKAGES,
+                ],
+                text=True,
+                stderr=subprocess.STDOUT,
+                timeout=90,
+                env=env,
+                **win_kw,
+            )
+            user_pkg_str = str(USER_PACKAGES_DIR)
+            if user_pkg_str not in sys.path:
+                sys.path.insert(0, user_pkg_str)
+            _purge_ytdlp_modules()
+            return True, out.strip()
+        except Exception as e:
+            out_str = getattr(e, "output", str(e))
+            if isinstance(out_str, bytes):
+                out_str = out_str.decode("utf-8", "ignore")
+            return False, str(out_str).strip()[-600:]
+
     in_venv = sys.prefix != getattr(sys, "base_prefix", sys.prefix)
     user_args = [] if in_venv else ["--user"]
-    win_kw = subprocess_window_kwargs()
 
     cmd_base = [
         sys.executable,

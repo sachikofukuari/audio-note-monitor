@@ -48,6 +48,7 @@ def resolve_platform_dirs(
 APP_SUPPORT, CACHE_ROOT, LEGACY_APP_SUPPORT = resolve_platform_dirs()
 OFFLINE_DIR = APP_SUPPORT / "offline"
 CACHE_DIR = OFFLINE_DIR / "cache"
+USER_PACKAGES_DIR = APP_SUPPORT / "packages"
 PREFS_PATH = APP_SUPPORT / "preferences.json"
 LOG_PATH = APP_SUPPORT / "app.log"
 
@@ -127,6 +128,11 @@ def _register_windows_dll_dirs(exe_dir: Path) -> None:
 def ensure_runtime_path() -> None:
     """Ensure CLI helpers (ffmpeg, ffprobe, deno, node), TLS certs, and PyTorch MPS fallback are configured."""
     os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+    if USER_PACKAGES_DIR.is_dir():
+        user_pkg_str = str(USER_PACKAGES_DIR)
+        if user_pkg_str not in sys.path:
+            sys.path.insert(0, user_pkg_str)
+
     ca = resolve_ca_bundle()
     if ca:
         os.environ.setdefault("SSL_CERT_FILE", ca)
@@ -154,9 +160,11 @@ def ensure_runtime_path() -> None:
             ]
         )
     else:
-        candidates.append(str(exe_dir))
         candidates.extend(
             [
+                str(PROJECT_ROOT.parent / "bin"),
+                str(PROJECT_ROOT / "bin"),
+                str(exe_dir),
                 "/opt/homebrew/bin",
                 "/opt/homebrew/sbin",
                 "/usr/local/bin",

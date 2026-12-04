@@ -64,6 +64,11 @@ if [ ! -x "$ICON_PY" ]; then
   ICON_PY="$(command -v python3)"
 fi
 
+if [ "${ANM2_THIN_BUNDLE:-0}" != "1" ]; then
+  echo "Bundling self-contained Python 3.12 arm64 + AI/DSP + FFmpeg/Deno runtime..."
+  arch -arm64 "$ICON_PY" "$ROOT/packaging/build_macos_bundle.py" --dest "$APP_PATH/Contents/Resources"
+fi
+
 "$ICON_PY" - <<'PY' "$ICONSET"
 import math
 import sys
@@ -187,12 +192,53 @@ rm -rf "$ICONSET"
 
 echo -n "APPL????" > "$APP_PATH/Contents/PkgInfo"
 
-# Clean ad-hoc signature (no hardened runtime so external Python C extensions load cleanly)
+# Clean bottom-up ad-hoc signature (regular Mach-O files first, then main binary, then .app bundle)
+xattr -cr "$APP_PATH" 2>/dev/null || true
 if command -v codesign >/dev/null 2>&1; then
-  if [ -x "$APP_PATH/Contents/Resources/native/system-audio-capture" ]; then
-    codesign --force --sign - "$APP_PATH/Contents/Resources/native/system-audio-capture" 2>/dev/null || true
-  fi
-  codesign --force --deep --sign - "$APP_PATH" 2>/dev/null || true
+  arch -arm64 "$ICON_PY" - <<'PY' "$APP_PATH/Contents/Resources"
+import concurrent.futures
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+res_dir = Path(sys.argv[1])
+magics = (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca")
+targets = []
+for sub in ("bin", "native", "runtime"):
+    sub_dir = res_dir / sub
+    if not sub_dir.is_dir():
+        continue
+    for root_dir, _dirs, files in os.walk(sub_dir):
+        for fname in files:
+            p = Path(root_dir, fname)
+            if p.is_symlink() or not p.is_file():
+                continue
+            try:
+                with p.open("rb") as fh:
+                    if fh.read(4) in magics:
+                        targets.append(p)
+            except OSError:
+                pass
+
+def sign_one(p: Path) -> str | None:
+    r = subprocess.run(["codesign", "--force", "--sign", "-", str(p)], capture_output=True, text=True)
+    if r.returncode != 0:
+        return f"{p}: {r.stderr.strip()}"
+    return None
+
+errors = []
+with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+    for err in pool.map(sign_one, targets):
+        if err:
+            errors.append(err)
+if errors:
+    raise SystemExit("Nested codesign failed:\n" + "\n".join(errors[:20]))
+print(f"Ad-hoc signed {len(targets)} nested Mach-O files")
+PY
+  codesign --force --sign - "$APP_PATH/Contents/MacOS/Audio Note Monitor"
+  codesign --force --sign - "$APP_PATH"
+  codesign --verify --deep --strict "$APP_PATH"
 fi
 
 LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
