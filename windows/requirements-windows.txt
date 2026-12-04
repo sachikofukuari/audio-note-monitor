@@ -1,0 +1,20 @@
+# Audio Note Monitor V2.0 — Windows 10/11 Requirements
+numpy>=1.26
+scipy>=1.11
+sounddevice>=0.4.6
+soundfile>=0.12.1
+soxr>=0.3.7
+PyQt6>=6.6.0
+pyqtgraph>=0.13.3
+pywebview>=5.0
+torch>=2.2.0
+torchaudio>=2.2.0
+torchcrepe>=0.0.22
+demucs>=4.0.1
+yt-dlp[default]>=2025.01.01
+yt-dlp-ejs>=0.3.0
+certifi>=2024.2.2
+packaging>=23.2
+Pillow>=10.0.0
+PyAudioWPatch>=0.2.12.6
+pyinstaller>=6.6.0

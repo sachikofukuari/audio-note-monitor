@@ -1,0 +1,29 @@
+# Build artifacts & local caches (distributed via GitHub Releases)
+.venv/
+.build_cache/
+.gravitas/
+dist/
+build/
+*.app/
+*.dmg
+*.exe
+*.zip
+macos-swift/.build/
+native/system-audio-capture
+native/*.o
+
+# Python / OS / IDE noise
+__pycache__/
+*.py[cod]
+*$py.class
+.DS_Store
+Thumbs.db
+*.log
+
+# Local secrets, cookies, or code-signing credentials
+cookies*.txt
+*.pfx
+*.p12
+*.cer
+*.key
+trusted_signing.json

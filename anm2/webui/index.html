@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>Audio Note Monitor</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <!-- Top Floating Translucent Navigation Bar -->
+    <header class="topbar lg-surface" data-lg-depth="8" data-lg-strength="28" data-lg-cab="1.8" data-lg-blur="16">
+      <div class="topbar-left">
+        <button id="sidebarToggleBtn" class="glass-btn lg-surface hidden" data-lg-depth="6" data-lg-strength="20" title="Toggle Saved Library">
+          <svg class="svg-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><line x1="6" y1="2.5" x2="6" y2="13.5"/></svg>
+        </button>
+        <span class="app-brand-title">Audio Note Monitor</span>
+      </div>
+
+      <div class="topbar-center">
+        <div class="segmented" role="tablist">
+          <button id="modeLiveBtn" class="active" role="tab">Live Monitor</button>
+          <button id="modeStudioBtn" role="tab">Song Studio</button>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <!-- Full-line clickable Output device name (zero dropdown box or chevron chrome) -->
+        <button id="outputLineBtn" class="output-line-btn" title="Click to change playback output device">
+          <span class="output-tag">OUT</span>
+          <span class="output-name" id="outputNameText">Default</span>
+        </button>
+
+        <!-- Inline Continuous Tickless Volume Slider -->
+        <div class="volume-cluster" title="Master Output Volume">
+          <button id="muteBtn" class="icon-plain-btn" title="Toggle Mute">
+            <svg id="muteSvg" class="svg-ico" viewBox="0 0 16 16" fill="currentColor"><path d="M2 5.8v4.4h2.8l3.7 3V2.8L4.8 5.8H2zm8.8-.3a.7.7 0 0 1 1 .1 4.2 4.2 0 0 1 0 4.8.7.7 0 1 1-1.1-.8 2.8 2.8 0 0 0 0-3.2.7.7 0 0 1 .1-.9zm2-1.8a.7.7 0 0 1 1 .1 6.7 6.7 0 0 1 0 8.4.7.7 0 1 1-1.1-.9 5.3 5.3 0 0 0 0-6.6.7.7 0 0 1 .1-1z"/></svg>
+          </button>
+          <input id="volumeSlider" class="rose-slider" type="range" min="0" max="100" value="80" style="width:100px" />
+          <span id="volumePct" class="mono-pct">80%</span>
+        </div>
+
+        <button id="healthBtn" class="glass-btn lg-surface lg-pill" data-lg-depth="6" data-lg-strength="22" data-lg-cab="1.5" title="System Health, Updates & Download Auth">
+          <span id="statusDot" class="status-dot"></span>
+          <span id="statusLabel">Starting…</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- Saved Library Sidebar (collapsible in Song Studio) -->
+      <aside id="librarySidebar" class="library-sidebar lg-surface collapsed" data-lg-depth="10" data-lg-strength="32" data-lg-blur="18">
+        <div class="sidebar-header">
+          <div class="search-pill">
+            <svg class="svg-ico dim" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><line x1="10.5" y1="10.5" x2="14" y2="14"/></svg>
+            <input id="historyFilterInput" type="text" placeholder="Filter saved songs…" />
+          </div>
+          <div class="sidebar-meta">
+            <span id="historyMetaLabel">0 songs · 0 MB</span>
+            <div>
+              <button id="importV1Btn" class="link-btn">Import V1</button>
+              <button id="clearLibraryBtn" class="link-btn danger">Clear</button>
+            </div>
+          </div>
+        </div>
+        <div id="historyList" class="history-list"></div>
+      </aside>
+
+      <!-- Full-bleed Content Stage -->
+      <main class="stage" id="dropStage">
+        <canvas id="pitchCanvas"></canvas>
+        <canvas id="spectrumCanvas"></canvas>
+
+        <!-- Floating Top Stack: Row 1 Title+Duration ABOVE Row 2 Note HUD -->
+        <div class="hud-top-stack">
+          <div class="title-duration-pill lg-surface lg-pill" data-lg-depth="8" data-lg-strength="34" data-lg-cab="2">
+            <span id="topTitleIcon" class="rose">
+              <svg class="svg-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 8h2l1.5-4.5L8 12.5 10.5 5l1.5 3h2"/></svg>
+            </span>
+            <span id="topTitleText" class="title-text">System Audio</span>
+            <span class="sep-v-sm"></span>
+            <span id="topDurationText" class="mono dim">0.00 s / 0:00</span>
+            <span id="topPtsText" class="mono dim hidden"></span>
+          </div>
+
+          <div class="note-hud-pill lg-surface lg-pill" data-lg-depth="10" data-lg-strength="40" data-lg-cab="2.5">
+            <div style="display:flex;align-items:baseline;gap:8px;">
+              <span id="heroNote" class="hero-note dim">—</span>
+              <span id="heroHz" class="hero-hz mono">— Hz</span>
+            </div>
+            <div class="sep-v"></div>
+            <div class="meter-col">
+              <div class="cents-track">
+                <div class="cents-center"></div>
+                <div id="centsDot" class="cents-dot hidden"></div>
+              </div>
+              <span id="centsText" class="mono dim" style="font-size:10px;">Cents</span>
+            </div>
+            <div id="rmsGroup" style="display:flex;align-items:center;gap:14px;">
+              <div class="sep-v"></div>
+              <div class="meter-col" style="align-items:flex-start;">
+                <div class="rms-track"><div id="rmsFill" class="rms-fill"></div></div>
+                <span id="liveBadge" class="mono dim" style="font-size:10px;font-weight:700;">IDLE</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="btWarningPill" class="bt-pill lg-surface lg-pill hidden" data-lg-depth="6" data-lg-strength="20">
+            <svg class="svg-ico" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.8 14.6 13.5H1.4L8 1.8zm-.7 4.4v3.6h1.4V6.2H7.3zm0 4.6v1.4h1.4v-1.4H7.3z"/></svg>
+            <span>Bluetooth HFP mic mode active — switch Output or use Built-in Mic for studio quality</span>
+          </div>
+        </div>
+
+        <!-- Bottom Floating Control Dock (No duration chip — Left/Middle/Right groups) -->
+        <div class="bottom-dock">
+          <!-- Live Monitor Row -->
+          <div id="liveDockRow" class="dock-row">
+            <div class="dock-group">
+              <button id="liveStartStopBtn" class="glass-btn primary lg-surface" data-lg-depth="8" data-lg-strength="28" data-lg-cab="2">
+                <svg class="svg-ico" viewBox="0 0 16 16" fill="currentColor"><rect x="6" y="2" width="4" height="7" rx="2"/><path d="M4.2 7.2a3.8 3.8 0 0 0 7.6 0h1.4a5.2 5.2 0 0 1-4.5 5.15V14h2v1.3H5.3V14h2v-1.65A5.2 5.2 0 0 1 2.8 7.2h1.4z"/></svg>
+                <span>Start</span>
+              </button>
+              <button id="inputDeviceBtn" class="glass-btn lg-surface" data-lg-depth="8" data-lg-strength="28" data-lg-cab="2">
+                <span id="inputDeviceLabel">Select Input</span>
+              </button>
+              <button id="liveVocalBtn" class="glass-btn lg-surface" data-lg-depth="8" data-lg-strength="28" data-lg-cab="2">Acapella</button>
+            </div>
+            <div class="dock-spacer"></div>
+            <div class="dock-group">
+              <button id="livePlayBtn" class="glass-btn lg-surface" data-lg-depth="8" data-lg-strength="28" data-lg-cab="2" disabled>Play</button>
+              <button id="liveFollowBtn" class="glass-btn lg-surface" data-lg-depth="8" data-lg-strength="28" data-lg-cab="2">Follow</button>
+              <button id="liveFitBtn" class="glass-btn lg-surface" data-lg-depth="8" data-lg-strength="28" data-lg-cab="2">Fit All</button>
+              <button id="liveLockBtn" class="glass-btn lg-surface inactive" data-lg-depth="8" data-lg-strength="28" data-lg-cab="2">Lock Scroll</button>
+            </div>
+            <div class="dock-spacer"></div>
+            <div class="dock-group">
+              <button id="spectrumToggleBtn" class="glass-btn lg-surface" data-lg-depth="8" data-lg-strength="28" title="Toggle FFT Spectrum">
+                <svg class="svg-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.5 9h2.2l1.4-4 2 7 2-9 1.7 6h3.7"/></svg>
+              </button>
+              <button id="tuningBtn" class="glass-btn lg-surface" data-lg-depth="8" data-lg-strength="28" title="Noise Gate & Low-Cut">
+                <svg class="svg-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="2" y1="4.5" x2="14" y2="4.5"/><circle cx="6" cy="4.5" r="1.5" fill="currentColor"/><line x1="2" y1="8" x2="14" y2="8"/><circle cx="11" cy="8" r="1.5" fill="currentColor"/><line x1="2" y1="11.5" x2="14" y2="11.5"/><circle cx="5" cy="11.5" r="1.5" fill="currentColor"/></svg>
+              </button>
+              <button id="liveClearBtn" class="glass-btn lg-surface danger-txt" data-lg-depth="8" data-lg-strength="28" title="Clear Live History">
+                <svg class="svg-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.8 4.5l.6 8.5h5.2l.6-8.5"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Song Studio Transport Row (Acapella Left, Play+Follow+Fit+LockScroll Middle, New Session Right) -->
+          <div id="studioTransportRow" class="dock-row hidden">
+            <div class="dock-group">
+              <button id="studioVocalBtn" class="glass-btn lg-surface" data-lg-depth="8" data-lg-strength="28" data-lg-cab="2" disabled>Acapella</button>
+            </div>
+            <div class="dock-spacer"></div>
+            <div class="dock-group">
+              <button id="studioPlayBtn" class="glass-btn lg-surface" data-lg-depth="8" data-lg-strength="28" data-lg-cab="2">Play</button>
+              <button id="studioFollowBtn" class="glass-btn lg-surface" data-lg-depth="8" data-lg-strength="28" data-lg-cab="2">Follow</button>
+              <button id="studioFitBtn" class="glass-btn lg-surface" data-lg-depth="8" data-lg-strength="28" data-lg-cab="2">Fit All</button>
+              <button id="studioLockBtn" class="glass-btn lg-surface inactive" data-lg-depth="8" data-lg-strength="28" data-lg-cab="2">Lock Scroll</button>
+            </div>
+            <div class="dock-spacer"></div>
+            <div class="dock-group">
+              <button id="newSessionBtn" class="glass-btn lg-surface" data-lg-depth="8" data-lg-strength="28" data-lg-cab="2">
+                <svg class="svg-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><line x1="8" y1="3" x2="8" y2="13"/><line x1="3" y1="8" x2="13" y2="8"/></svg>
+                <span>New Session</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Song Studio Source & CREPE Card -->
+          <div id="studioSourceCard" class="studio-card lg-surface lg-card hidden" data-lg-depth="10" data-lg-strength="36" data-lg-cab="2">
+            <div class="studio-card-row">
+              <div class="pill-input-wrap url">
+                <input id="urlInput" class="field-pill" type="text" placeholder="Paste YouTube / audio URL or drop an audio file…" />
+              </div>
+              <button id="openFileBtn" class="card-btn">
+                <svg class="svg-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3H6l1.5 1.5h5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5v-7z"/></svg>
+                <span>Open File…</span>
+              </button>
+              <span class="dim" style="font-size:12px;">Clip</span>
+              <div class="pill-input-wrap clip"><input id="clipStartInput" class="field-pill mono" type="text" placeholder="0:00" /></div>
+              <span class="dim">–</span>
+              <div class="pill-input-wrap clip"><input id="clipEndInput" class="field-pill mono" type="text" placeholder="end" /></div>
+              <span class="dim" style="font-size:12px;">CREPE</span>
+              <input id="crepeSlider" class="rose-slider" type="range" min="5" max="95" value="55" style="width:96px;" />
+              <span id="crepePct" class="mono dim" style="font-size:12px;width:36px;text-align:right;">55%</span>
+              <button id="retrackBtn" class="card-btn hidden">Re-Track</button>
+              <button id="downloadTrackBtn" class="card-btn prominent">Download & Track</button>
+              <button id="cancelJobBtn" class="card-btn hidden">Cancel</button>
+            </div>
+            <div id="jobProgressRow" class="progress-row hidden">
+              <div class="progress-track"><div id="jobProgressFill" class="progress-fill"></div></div>
+              <span id="jobMessageText"></span>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Popovers -->
+  <div id="outputPopover" class="popover lg-surface hidden" data-lg-depth="10" data-lg-strength="34" data-lg-cab="2">
+    <div class="pop-head">
+      <span>Playback Output</span>
+      <button id="refreshOutputsBtn" class="link-btn">
+        <svg class="svg-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13 8a5 5 0 1 1-1.3-3.4"/><polyline points="13 2.5 13 5.5 10 5.5"/></svg>
+        <span>Refresh</span>
+      </button>
+    </div>
+    <div id="outputList"></div>
+  </div>
+
+  <div id="inputPopover" class="popover lg-surface hidden" data-lg-depth="10" data-lg-strength="34" data-lg-cab="2">
+    <div class="pop-head">
+      <span>Input Source</span>
+      <button id="refreshInputsBtn" class="link-btn">
+        <svg class="svg-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13 8a5 5 0 1 1-1.3-3.4"/><polyline points="13 2.5 13 5.5 10 5.5"/></svg>
+        <span>Refresh</span>
+      </button>
+    </div>
+    <div id="inputList"></div>
+  </div>
+
+  <div id="tuningPopover" class="popover lg-surface hidden" data-lg-depth="10" data-lg-strength="34" data-lg-cab="2">
+    <div class="pop-head"><span>Live Signal Conditioning</span></div>
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <div>
+        <div class="form-row" style="justify-content:space-between;margin-bottom:6px;">
+          <span>Noise Gate</span><span id="gateVal" class="mono dim">20</span>
+        </div>
+        <input id="gateSlider" class="rose-slider" type="range" min="2" max="80" value="20" style="width:100%;" />
+      </div>
+      <div>
+        <div class="form-row" style="justify-content:space-between;margin-bottom:6px;">
+          <span>Low-Cut Highpass</span><span id="hpVal" class="mono dim">90 Hz</span>
+        </div>
+        <input id="hpSlider" class="rose-slider" type="range" min="0" max="250" value="90" style="width:100%;" />
+      </div>
+      <div id="backendSummaryText" class="dim" style="font-size:11px;"></div>
+    </div>
+  </div>
+
+  <!-- System & Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal-sheet lg-surface" data-lg-depth="12" data-lg-strength="40" data-lg-cab="2.5">
+      <div class="modal-top">
+        <strong>System & Settings</strong>
+        <div style="flex:1"></div>
+        <div class="segmented">
+          <button id="tabHealthBtn" class="active">Updates & Health</button>
+          <button id="tabAuthBtn">Download Auth</button>
+          <button id="tabHelpBtn">Troubleshooting</button>
+        </div>
+        <div style="flex:1"></div>
+        <button id="closeSettingsBtn" class="card-btn prominent">Done</button>
+      </div>
+      <div class="modal-body">
+        <div id="paneHealth">
+          <div class="settings-box">
+            <div class="form-row" style="justify-content:space-between;">
+              <strong id="updateSummary">Checking tools…</strong>
+              <div style="display:flex;gap:8px;">
+                <button id="checkUpdatesBtn" class="card-btn">Check Now</button>
+                <button id="upgradeYtdlpBtn" class="card-btn">Upgrade yt-dlp</button>
+              </div>
+            </div>
+            <div id="updateDetails" class="dim" style="font-size:12px;"></div>
+            <label class="form-row"><input id="autoUpdateCheck" type="checkbox" checked /> Automatically update yt-dlp at launch</label>
+          </div>
+          <div class="settings-box" style="margin-top:12px;">
+            <div class="form-row" style="justify-content:space-between;">
+              <strong>Runtime Dependencies</strong>
+              <button id="deepProbeBtn" class="card-btn">Run Deep Probe</button>
+            </div>
+            <div id="healthItemsList" style="display:flex;flex-direction:column;gap:8px;"></div>
+          </div>
+        </div>
+
+        <div id="paneAuth" class="hidden">
+          <div class="settings-box">
+            <div class="form-row">
+              <span style="width:150px;">Browser Cookies</span>
+              <select id="cookiesBrowserSelect">
+                <option value="">None</option>
+                <option value="safari">Safari</option>
+                <option value="chrome">Chrome</option>
+                <option value="firefox">Firefox</option>
+                <option value="edge">Edge</option>
+                <option value="brave">Brave</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <span style="width:150px;">cookies.txt path</span>
+              <input id="cookiesFileInput" type="text" placeholder="Optional cookies.txt path" />
+              <button id="pickCookiesBtn" class="card-btn">Choose File…</button>
+            </div>
+            <div class="form-row">
+              <span style="width:150px;">YouTube PO Token</span>
+              <input id="poTokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="Optional YouTube PO Token" />
+            </div>
+            <div class="form-row" style="justify-content:flex-end;">
+              <button id="saveAuthBtn" class="card-btn prominent">Save Auth Settings</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="paneHelp" class="hidden">
+          <div class="settings-box">
+            <strong>System Audio Capture (Windows WASAPI / macOS Core Audio)</strong>
+            <div class="dim" style="font-size:12.5px;">Select "System Audio" in Live Monitor to capture desktop audio directly with zero virtual audio cables.</div>
+          </div>
+          <div class="settings-box" style="margin-top:12px;">
+            <strong>Bluetooth Headphones & Low-Quality Mic Mode</strong>
+            <div class="dim" style="font-size:12.5px;">Selecting a Bluetooth headset microphone switches audio into low-bandwidth 16 kHz HFP mode. Use your built-in Mic or System Audio for studio clarity.</div>
+          </div>
+          <div class="settings-box" style="margin-top:12px;">
+            <div class="form-row" style="justify-content:space-between;">
+              <span>Preferences, cached mixes, pitch sidecars, and logs live in App Support.</span>
+              <button id="revealFolderBtn" class="card-btn">Open in Explorer</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Error Advice Modal -->
+  <div id="errorModal" class="modal-backdrop hidden">
+    <div class="modal-sheet lg-surface" style="height:auto;max-height:360px;width:520px;" data-lg-depth="10" data-lg-strength="32">
+      <div class="modal-top">
+        <strong id="errorTitle">Error</strong>
+        <div style="flex:1"></div>
+        <button id="closeErrorBtn" class="card-btn prominent">OK</button>
+      </div>
+      <div id="errorBody" class="modal-body" style="font-size:13px;white-space:pre-line;"></div>
+    </div>
+  </div>
+
+  <script src="/assets/liquid-glass.js"></script>
+  <script src="/assets/app.js"></script>
+</body>
+</html>

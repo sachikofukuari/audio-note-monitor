@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.audionotemonitor.system-audio-capture</string>
+	<key>CFBundleName</key>
+	<string>system-audio-capture</string>
+	<key>CFBundleVersion</key>
+	<string>1.0</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Audio Note Monitor needs permission to capture system audio so it can show the pitch and note of what your Mac is playing.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Audio Note Monitor can optionally use the microphone as an audio source.</string>
+</dict>
+</plist>
