@@ -6,11 +6,15 @@ and fast direct 1-frame live inference on Apple MPS / CUDA / CPU.
 from __future__ import annotations
 
 import importlib.util
+import logging
 import os
 import threading
+import time
 from typing import Callable, Optional
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
@@ -193,6 +197,7 @@ class CrepePitchTracker:
         self._lock = threading.Lock()
         self._warm = False
         self._smooth_log: float | None = None
+        self._last_err_log_ts = 0.0
 
     def _resolve_decoder(self, name: str):
         name = (name or "weighted_argmax").lower()
@@ -264,6 +269,12 @@ class CrepePitchTracker:
             x = np.pad(x, (0, self.WINDOW_SAMPLES - len(x)))
         return x
 
+    def _log_estimate_error(self, msg: str, exc: Exception) -> None:
+        now = time.monotonic()
+        if now - self._last_err_log_ts >= 5.0:
+            self._last_err_log_ts = now
+            logger.warning("%s: %s", msg, exc)
+
     def estimate(
         self,
         samples: np.ndarray,
@@ -275,16 +286,20 @@ class CrepePitchTracker:
             return None, 0.0
         try:
             return self._estimate_locked(samples, sample_rate)
-        except RuntimeError:
+        except RuntimeError as exc:
             if self.device == "mps":
                 # Transparent fallback if MPS hits an unsupported op or transient fault
+                self._log_estimate_error("CREPE MPS inference failed, falling back to CPU", exc)
                 try:
                     self.device = "cpu"
                     return self._estimate_locked(samples, sample_rate)
-                except Exception:
+                except Exception as cpu_exc:
+                    self._log_estimate_error("CREPE CPU fallback inference failed", cpu_exc)
                     return None, 0.0
+            self._log_estimate_error("CREPE inference runtime error", exc)
             return None, 0.0
-        except Exception:
+        except Exception as exc:
+            self._log_estimate_error("CREPE inference error", exc)
             return None, 0.0
         finally:
             self._lock.release()

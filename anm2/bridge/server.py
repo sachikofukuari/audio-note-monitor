@@ -393,6 +393,8 @@ class BridgeServer:
                         "backend": st.get("backend") or "",
                         "bt_warning": self.engine.is_using_bluetooth_input(),
                         "error": st.get("error"),
+                        "frames_received": int(st.get("frames_received") or 0),
+                        "signal_detected": bool(st.get("signal_detected")),
                         "audio_range": [
                             round(float(x), 3) for x in self.engine.audio_time_range()
                         ],
@@ -842,8 +844,18 @@ class BridgeServer:
             sens_pct = float(msg.get("sensitivity", 20))
             self.engine.sensitivity = max(0.002, min(0.25, sens_pct / 1000.0))
             self.engine.highpass_hz = max(0.0, min(300.0, float(msg.get("highpass_hz", 90))))
+            pcm_socket = str(msg.get("pcm_socket") or "").strip()
             try:
-                self.engine.start(device=dev_id, device_name=dev_name)
+                if pcm_socket:
+                    self.engine.start_external_pcm(
+                        socket_path=pcm_socket,
+                        sample_rate=int(msg.get("pcm_sample_rate") or 48000),
+                        channels=int(msg.get("pcm_channels") or 1),
+                        device=dev_id,
+                        device_name=dev_name,
+                    )
+                else:
+                    self.engine.start(device=dev_id, device_name=dev_name)
                 prefs = load_prefs()
                 prefs["device_id"] = "__system__" if dev_id == SYSTEM_AUDIO_ID else dev_id
                 prefs["device_name"] = self.engine.device_name or dev_name

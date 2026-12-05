@@ -161,6 +161,28 @@ struct TopFloatingNoteHUD: View {
                     .glassEffectID("btWarning", in: glassNS)
                 }
             }
+
+            if store.mode == .live, let warn = store.liveCaptureWarning, !warn.isEmpty {
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(AppTheme.amberWarn)
+                        Text(warn)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppTheme.amberWarn)
+                            .lineLimit(2)
+                        Button("Open Settings") {
+                            store.openCapturePrivacySettings()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .glassEffect(.regular, in: .capsule)
+                    .glassEffectID("captureWarning", in: glassNS)
+                }
+            }
         }
         .padding(.top, 10)
     }

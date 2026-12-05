@@ -27,8 +27,13 @@ public final class PythonBridge: @unchecked Sendable {
         let runtimeSelection = Self.resolvePythonRuntime(appRoot: appRoot, resourceRoot: resourceRoot)
 
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/arch")
-        proc.arguments = ["-arm64", runtimeSelection.pythonPath, "-u", "-m", "anm2.bridge.server"]
+        if runtimeSelection.bundledRuntimeRoot != nil {
+            proc.executableURL = URL(fileURLWithPath: runtimeSelection.pythonPath)
+            proc.arguments = ["-u", "-m", "anm2.bridge.server"]
+        } else {
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/arch")
+            proc.arguments = ["-arm64", runtimeSelection.pythonPath, "-u", "-m", "anm2.bridge.server"]
+        }
         proc.currentDirectoryURL = appRoot
 
         var env = ProcessInfo.processInfo.environment

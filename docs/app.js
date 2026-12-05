@@ -1,5 +1,5 @@
 (() => {
-  const RELEASE_BASE = "https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.1.1/";
+  const RELEASE_BASE = "https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.1.2/";
   const MAC_URL = `${RELEASE_BASE}Audio-Note-Monitor-macOS.dmg`;
   const WIN_SETUP_URL = `${RELEASE_BASE}Audio-Note-Monitor-Windows-Setup.exe`;
 

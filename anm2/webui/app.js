@@ -66,14 +66,14 @@
     updateInfo: { state: "checking", summary: "Checking tools…", details: "" },
     appUpdate: {
       state: "idle",
-      current_version: "1.1.1",
+      current_version: "1.1.2",
       latest_version: "",
       release_notes: "",
       release_url: "https://github.com/sachikofukuari/audio-note-monitor/releases",
       can_auto_install: true,
       should_prompt: false,
       progress: 0,
-      summary: "v1.1.1",
+      summary: "v1.1.2",
       details: "",
       error: "",
     },
@@ -929,7 +929,7 @@
     const busy = ["downloading", "verifying", "installing", "restarting"].includes(st);
     const pct = Math.max(0, Math.min(100, Number(u.progress || 0)));
 
-    $("appUpdateSummary").textContent = u.summary || `v${u.current_version || "1.1.1"}`;
+    $("appUpdateSummary").textContent = u.summary || `v${u.current_version || "1.1.2"}`;
     $("appUpdateDetails").textContent = u.error || u.details || "";
     $("checkAppUpdatesBtn").disabled = busy || st === "checking";
     $("installAppUpdateBtn").classList.toggle("hidden", st !== "update_available" || !u.can_auto_install);
@@ -940,7 +940,7 @@
     $("appUpdateModalTitle").textContent = u.latest_version
       ? `Audio Note Monitor v${u.latest_version} Available`
       : "Software Update";
-    $("appUpdateModalSubtitle").textContent = `Installed: v${u.current_version || "1.1.1"} → Latest: v${latest}`;
+    $("appUpdateModalSubtitle").textContent = `Installed: v${u.current_version || "1.1.2"} → Latest: v${latest}`;
 
     const hasNotes = Boolean((u.release_notes || "").trim());
     $("appUpdateNotes").textContent = u.release_notes || "";
@@ -1069,7 +1069,7 @@
             state.outputVolume = Number(msg.prefs.output_volume ?? 80);
             state.acapellaMode = Boolean(msg.prefs.acapella_mode ?? true);
             state.useAcapella = state.acapellaMode;
-            state.sensitivity = Number(msg.prefs.sensitivity ?? 20);
+            state.sensitivity = Math.max(2, Math.min(80, Number(msg.prefs.sensitivity ?? 20)));
             state.highpassHz = Number(msg.prefs.bass_reject ?? 90);
             $("crepeSlider").value = Number(msg.prefs.crepe_sensitivity ?? 55);
             $("crepePct").textContent = `${$("crepeSlider").value}%`;
@@ -1104,6 +1104,9 @@
           state.liveAnchorMs = performance.now();
           if (msg.audio_range) state.liveAudioMax = msg.audio_range[1];
           state.liveNote = { note: msg.note || "—", freqHz: msg.freq_hz, cents: msg.cents || 0, midiF: msg.midi_f };
+          if (state.livePoints.length && state.livePlayhead < state.livePoints[state.livePoints.length - 1][0] - 0.05) {
+            state.livePoints = [];
+          }
           state.livePoints.push([state.livePlayhead, msg.midi_f ?? null]);
           if (state.livePoints.length > 18000) state.livePoints.splice(0, state.livePoints.length - 18000);
           if (state.liveFollow) state.liveXRange = centeredFollowRange(state.livePlayhead, state.liveXRange[1] - state.liveXRange[0]);

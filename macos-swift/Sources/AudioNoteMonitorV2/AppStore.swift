@@ -52,6 +52,8 @@ public final class AppStore {
     public var liveLockZoom: Bool = false
     public var liveXRange: ClosedRange<Double> = 0.0...15.0
     public var liveYRange: ClosedRange<Double> = 45.0...81.0
+    public var liveCaptureWarning: String? = nil
+    public var liveCaptureWarningKind: CaptureWarningKind? = nil
 
     // MARK: - Song Studio State
     public var urlInput: String = ""
@@ -97,6 +99,8 @@ public final class AppStore {
     public var isCheckingHealth: Bool = false
 
     private let bridge = PythonBridge()
+    private let macCapture = MacLiveAudioCapture()
+    private var liveStartInFlight = false
     private var reqCounter: Int = 0
     private var jobTokenCounter: Int = 0
     private var activeJobToken: String?
@@ -139,6 +143,7 @@ public final class AppStore {
     }
 
     public func shutdown() {
+        macCapture.stop()
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
@@ -319,35 +324,126 @@ public final class AppStore {
 
     public func toggleLiveMonitor() {
         if isRecording {
-            send("live_stop")
+            stopLiveCapture()
         } else {
             let dev = inputDevices.first(where: { $0.key == selectedInputKey })
-            send("live_start", [
-                "device_id": dev?.key ?? "__system__",
-                "device_name": dev?.name ?? "",
-                "acapella_mode": acapellaMode,
-                "sensitivity": sensitivity,
-                "highpass_hz": highpassHz
-            ])
+            let devKey = dev?.key ?? selectedInputKey
+            let devName = dev?.name ?? ""
+            Task { @MainActor in
+                await self.startLiveCapture(deviceKey: devKey, deviceName: devName)
+            }
         }
     }
 
     public func switchInputDevice(_ key: String) {
         selectedInputKey = key
         let dev = inputDevices.first(where: { $0.key == key })
+        let devName = dev?.name ?? ""
         savePrefPatch([
             "device_id": key,
-            "device_name": dev?.name ?? ""
+            "device_name": devName
         ])
         if isRecording {
-            send("live_stop")
+            stopLiveCapture()
+            Task { @MainActor in
+                await self.startLiveCapture(deviceKey: key, deviceName: devName)
+            }
+        }
+    }
+
+    public func openCapturePrivacySettings() {
+        let kind = liveCaptureWarningKind ?? ((selectedInputKey == "__system__" || selectedInputKey == "system_audio") ? .systemAudio : .microphone)
+        MacLiveAudioCapture.openSystemSettings(for: kind)
+    }
+
+    public func openSettingsURL(_ urlString: String) {
+        if let url = URL(string: urlString) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func stopLiveCapture() {
+        macCapture.stop()
+        liveCaptureWarning = nil
+        liveCaptureWarningKind = nil
+        send("live_stop")
+    }
+
+    private func startLiveCapture(deviceKey: String, deviceName: String) async {
+        guard !liveStartInFlight else { return }
+        liveStartInFlight = true
+        defer { liveStartInFlight = false }
+
+        macCapture.stop()
+        liveCaptureWarning = nil
+        liveCaptureWarningKind = nil
+
+        let isSystem = (deviceKey == "__system__" || deviceKey == "system_audio")
+        if !isSystem {
+            let granted = await MacLiveAudioCapture.ensureMicrophoneAccess()
+            if !granted {
+                activeErrorAdvice = ErrorAdviceDTO(
+                    context: "Microphone Permission",
+                    title: "Microphone Access Required",
+                    summary: "Audio Note Monitor needs Microphone permission to analyze live mic pitch.",
+                    steps: [
+                        "Open System Settings → Privacy & Security → Microphone.",
+                        "Enable Audio Note Monitor, then click Start again."
+                    ],
+                    raw: "AVCaptureDevice.authorizationStatus(.audio) denied",
+                    settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+                )
+                return
+            }
+        }
+
+        do {
+            let cfg = try macCapture.start(
+                deviceKey: deviceKey,
+                deviceName: deviceName
+            ) { [weak self] msg, kind in
+                Task { @MainActor [weak self] in
+                    self?.liveCaptureWarning = msg
+                    self?.liveCaptureWarningKind = kind
+                }
+            }
+            livePoints.removeAll(keepingCapacity: true)
+            livePlayhead = 0
+            liveAudioMin = 0
+            liveAudioMax = 0
+            liveNote = .empty
             send("live_start", [
-                "device_id": key,
-                "device_name": dev?.name ?? "",
+                "device_id": deviceKey,
+                "device_name": deviceName,
                 "acapella_mode": acapellaMode,
                 "sensitivity": sensitivity,
-                "highpass_hz": highpassHz
+                "highpass_hz": highpassHz,
+                "pcm_socket": cfg.socketPath,
+                "pcm_sample_rate": cfg.sampleRate,
+                "pcm_channels": cfg.channels
             ])
+        } catch {
+            macCapture.stop()
+            let settingsURL = isSystem
+                ? "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+                : "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+            let steps: [String] = isSystem
+                ? [
+                    "Open System Settings → Privacy & Security → Screen & System Audio Recording (under System Audio Recording Only).",
+                    "Enable Audio Note Monitor, then try System Audio again."
+                ]
+                : [
+                    "Check that your microphone is connected and selected in System Settings → Sound → Input.",
+                    "Ensure Audio Note Monitor is allowed in System Settings → Privacy & Security → Microphone."
+                ]
+            activeErrorAdvice = ErrorAdviceDTO(
+                context: "Live Monitor",
+                title: isSystem ? "System Audio Capture Failed" : "Microphone Capture Failed",
+                summary: error.localizedDescription,
+                steps: steps,
+                raw: error.localizedDescription,
+                settingsURL: settingsURL
+            )
         }
     }
 
@@ -411,6 +507,9 @@ public final class AppStore {
             send("live_pause")
         } else {
             guard liveAudioMax > 0.05 else { return }
+            macCapture.stop()
+            liveCaptureWarning = nil
+            liveCaptureWarningKind = nil
             let dev = outputDevices.first(where: { $0.key == selectedOutputKey })
             send("live_play", [
                 "t": max(liveAudioMin, min(liveAudioMax, livePlayhead)),
@@ -427,6 +526,9 @@ public final class AppStore {
             send("offline_pause")
         } else {
             guard offlineSession != nil else { return }
+            macCapture.stop()
+            liveCaptureWarning = nil
+            liveCaptureWarningKind = nil
             let dev = outputDevices.first(where: { $0.key == selectedOutputKey })
             send("offline_play", [
                 "t": offlinePlayhead,
@@ -743,6 +845,11 @@ public final class AppStore {
         case "live_state":
             let run = msg["running"] as? Bool ?? false
             isRecording = run
+            if !run {
+                macCapture.stop()
+                liveCaptureWarning = nil
+                liveCaptureWarningKind = nil
+            }
             if let b = msg["backend"] as? String, !b.isEmpty { backendSummary = b }
             if let bt = msg["bt_warning"] as? Bool { btWarning = bt }
             if let d = msg["demucs_status"] as? String { demucsStatus = d }
@@ -769,7 +876,7 @@ public final class AppStore {
             let cents = msg["cents"] as? Double ?? 0.0
             liveNote = NoteReadout(note: noteName, octave: octave, cents: cents, freqHz: hz, midiF: midiF)
 
-            if let last = livePoints.last, t < last.t - 0.5 {
+            if let last = livePoints.last, t < last.t - 0.05 {
                 livePoints.removeAll(keepingCapacity: true)
             }
             livePoints.append(PitchSample(t: t, midi: midiF))
@@ -953,13 +1060,21 @@ public final class AppStore {
             jobPercent = 0
             let context = msg["context"] as? String ?? "Error"
             let raw = msg["raw"] as? String ?? ""
+            if context == "Live Monitor" {
+                macCapture.stop()
+            }
             if let adv = msg["advice"] as? [String: Any] {
+                let issueKey = adv["issue_key"] as? String
+                let settingsURL = issueKey == "system_audio_perm"
+                    ? "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+                    : nil
                 activeErrorAdvice = ErrorAdviceDTO(
                     context: context,
                     title: adv["title"] as? String ?? context,
                     summary: adv["summary"] as? String ?? raw,
                     steps: adv["steps"] as? [String] ?? [],
-                    raw: raw
+                    raw: raw,
+                    settingsURL: settingsURL
                 )
             }
 
@@ -1036,8 +1151,10 @@ public final class AppStore {
         } else if let cs = prefs["crepe_sensitivity"] as? Int {
             crepeSensitivity = Double(cs)
         }
-        if let sens = prefs["sensitivity"] as? Int {
-            sensitivity = Double(sens)
+        if let sens = prefs["sensitivity"] as? Double {
+            sensitivity = max(2.0, min(80.0, sens))
+        } else if let sens = prefs["sensitivity"] as? Int {
+            sensitivity = max(2.0, min(80.0, Double(sens)))
         }
         if let hp = prefs["bass_reject"] as? Int {
             highpassHz = Double(hp)

@@ -127,6 +127,12 @@ final class SystemAudioCapture {
 
         var newAgg = AudioObjectID(kAudioObjectUnknown)
         status = AudioHardwareCreateAggregateDevice(aggregateDesc as CFDictionary, &newAgg)
+        if status != noErr {
+            aggregateDesc.removeValue(forKey: kAudioAggregateDeviceMainSubDeviceKey)
+            aggregateDesc.removeValue(forKey: kAudioAggregateDeviceSubDeviceListKey)
+            aggregateDesc.removeValue(forKey: kAudioAggregateDeviceIsStackedKey)
+            status = AudioHardwareCreateAggregateDevice(aggregateDesc as CFDictionary, &newAgg)
+        }
         guard status == noErr else {
             throw CaptureError.osStatus("AudioHardwareCreateAggregateDevice", status)
         }
@@ -162,6 +168,30 @@ final class SystemAudioCapture {
         if callbackCount == 1 { log("IO proc first callback") }
 
         let abl = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inInputData))
+        if abl.count >= 2,
+           let d0 = abl[0].mData, abl[0].mDataByteSize > 0, abl[0].mNumberChannels == 1,
+           let d1 = abl[1].mData, abl[1].mDataByteSize > 0 {
+            let frames = min(
+                Int(abl[0].mDataByteSize) / MemoryLayout<Float>.size,
+                Int(abl[1].mDataByteSize) / MemoryLayout<Float>.size
+            )
+            if frames > 0 {
+                let s0 = d0.assumingMemoryBound(to: Float.self)
+                let s1 = d1.assumingMemoryBound(to: Float.self)
+                var stereo = [Float](repeating: 0, count: frames * 2)
+                for i in 0..<frames {
+                    stereo[i * 2] = s0[i]
+                    stereo[i * 2 + 1] = s1[i]
+                }
+                stereo.withUnsafeBytes { raw in
+                    if let base = raw.baseAddress {
+                        writeAll(ptr: base, count: frames * 2 * MemoryLayout<Float>.size)
+                    }
+                }
+            }
+            return
+        }
+
         for buffer in abl {
             guard let data = buffer.mData, buffer.mDataByteSize > 0 else { continue }
             let ch = max(1, Int(buffer.mNumberChannels))
@@ -169,11 +199,11 @@ final class SystemAudioCapture {
             guard floatCount > 0 else { continue }
             let src = data.assumingMemoryBound(to: Float.self)
 
-            if ch == 1 {
-                // Mono passthrough
+            if ch <= 2 {
+                // Mono or interleaved stereo passthrough
                 writeAll(ptr: data, count: Int(buffer.mDataByteSize))
             } else {
-                // Interleaved stereo f32le (L,R,L,R,…) — keep first two channels
+                // Interleaved multi-channel f32le — keep first two channels
                 let frames = floatCount / ch
                 var stereo = [Float](repeating: 0, count: frames * 2)
                 for i in 0..<frames {
@@ -225,6 +255,11 @@ final class SystemAudioCapture {
     }
 
     deinit { stop() }
+}
+
+if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
+    print("Usage: system-audio-capture (streams f32le PCM to stdout)")
+    exit(0)
 }
 
 let capture = SystemAudioCapture()

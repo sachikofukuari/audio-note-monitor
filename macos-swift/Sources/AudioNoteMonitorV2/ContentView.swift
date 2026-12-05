@@ -203,6 +203,16 @@ struct ContentView: View {
             content: { advice in
                 let detailText = ([advice.summary] + advice.steps.map { "• \($0)" })
                     .joined(separator: "\n")
+                if let urlStr = advice.settingsURL, !urlStr.isEmpty {
+                    return Alert(
+                        title: Text(advice.title),
+                        message: Text(detailText),
+                        primaryButton: .default(Text("Open System Settings")) {
+                            store.openSettingsURL(urlStr)
+                        },
+                        secondaryButton: .cancel(Text("OK"))
+                    )
+                }
                 return Alert(
                     title: Text(advice.title),
                     message: Text(detailText),
