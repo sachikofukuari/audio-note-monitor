@@ -2,7 +2,7 @@
 Non-blocking yt-dlp / yt-dlp-ejs auto-updater using PyPI JSON API and safe pip upgrades.
 
 Respects a 6-hour check cooldown, handles offline gracefully without errors,
-never auto-upgrades heavy binary stacks (PyTorch/Demucs/PyQt6), and automatically
+never auto-upgrades heavy binary stacks (PyTorch/Demucs), and automatically
 handles PEP 668 externally-managed-environment with --break-system-packages.
 """
 

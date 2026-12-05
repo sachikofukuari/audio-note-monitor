@@ -269,20 +269,6 @@ def collect_system_health(*, probe_heavy: bool = False) -> list[HealthCheckItem]
             )
         )
 
-    qt_v = _pkg_version("PyQt6")
-    pg_v = _pkg_version("pyqtgraph")
-    items.append(
-        HealthCheckItem(
-            name="PyQt6 & PyQtGraph",
-            category="UI Engine",
-            status="ok" if (qt_v and pg_v) else "error",
-            version=f"Qt {qt_v} / PG {pg_v}" if (qt_v and pg_v) else "missing",
-            detail="GPU-friendly chart & desktop interface"
-            if (qt_v and pg_v)
-            else "Install PyQt6 and pyqtgraph",
-        )
-    )
-
     sd_v = _pkg_version("sounddevice")
     sf_v = _pkg_version("soundfile")
     items.append(
@@ -332,7 +318,7 @@ def collect_system_health(*, probe_heavy: bool = False) -> list[HealthCheckItem]
     items.append(
         HealthCheckItem(
             name="PyTorch & torchaudio",
-            category="AI Engine",
+            category="Pitch Engine",
             status="ok" if torch_v else "warn",
             version=f"torch {torch_v} / ta {ta_v}" if torch_v else "missing",
             detail=accel_detail,
@@ -343,10 +329,10 @@ def collect_system_health(*, probe_heavy: bool = False) -> list[HealthCheckItem]
     items.append(
         HealthCheckItem(
             name="CREPE (torchcrepe)",
-            category="AI Engine",
+            category="Pitch Engine",
             status="ok" if crepe_available() else "warn",
             version=crepe_v or "missing",
-            detail="Neural vocal pitch tracker ready"
+            detail="CREPE vocal pitch tracker ready"
             if crepe_available()
             else "Using YIN/HPS DSP fallback",
         )
@@ -356,10 +342,10 @@ def collect_system_health(*, probe_heavy: bool = False) -> list[HealthCheckItem]
     items.append(
         HealthCheckItem(
             name="Demucs Stem Separator",
-            category="AI Engine",
+            category="Vocal Isolation",
             status="ok" if demucs_available() else "warn",
             version=demucs_v or "missing",
-            detail="Vocal isolation (htdemucs on multi-thread CPU)"
+            detail="Vocal isolation (htdemucs)"
             if demucs_available()
             else "Acapella isolation unavailable without demucs",
         )
@@ -500,7 +486,7 @@ def classify_error(exc: Exception | str) -> ErrorAdvice:
 
     if any(k in low for k in ("demucs", "torchcodec", "mps", "metal")):
         return ErrorAdvice(
-            title="AI Processing Error (Demucs / CREPE)",
+            title="Audio Processing Error (Demucs / CREPE)",
             summary=msg,
             steps=[
                 "Set AUDIO_NOTE_MONITOR_CREPE_DEVICE=cpu if MPS GPU hits an OS driver error.",

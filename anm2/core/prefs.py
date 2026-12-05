@@ -29,6 +29,8 @@ DEFAULTS: dict[str, Any] = {
     "cookies_file": "",  # exported Netscape cookies.txt path
     "auto_update_enabled": True,  # auto-check yt-dlp / yt-dlp-ejs on launch
     "last_update_check": 0.0,  # epoch seconds of last PyPI check
+    "auto_check_app_updates": True,  # prompt on launch when a newer GitHub release is published
+    "skipped_app_update_version": "",  # version string skipped by user via "Skip This Version"
     "dark_mode": True,  # Dark Mode Only — Obsidian & Pink Liquid Glass
     "last_page": 0,  # 0 = Live Tracking, 1 = Separate Audio & Library
     "window_w": 1240,

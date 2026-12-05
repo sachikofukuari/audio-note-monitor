@@ -61,6 +61,8 @@ public final class PythonBridge: @unchecked Sendable {
            FileManager.default.isExecutableFile(atPath: helper.path) {
             env["AUDIO_NOTE_MONITOR_HELPER"] = helper.path
         }
+        env["ANM2_APP_BUNDLE_PATH"] = Bundle.main.bundlePath
+        env["ANM2_HOST_PID"] = "\(ProcessInfo.processInfo.processIdentifier)"
         proc.environment = env
 
         let inPipe = Pipe()

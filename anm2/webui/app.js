@@ -62,6 +62,20 @@
     storageLabel: "0 MB",
     healthItems: [],
     updateInfo: { state: "checking", summary: "Checking tools…", details: "" },
+    appUpdate: {
+      state: "idle",
+      current_version: "1.1.0",
+      latest_version: "",
+      release_notes: "",
+      release_url: "https://github.com/sachikofukuari/audio-note-monitor/releases",
+      can_auto_install: true,
+      should_prompt: false,
+      progress: 0,
+      summary: "v1.1.0",
+      details: "",
+      error: "",
+    },
+    dismissedPromptVersion: "",
 
     liveAnchorT: 0,
     liveAnchorMs: 0,
@@ -262,13 +276,21 @@
     if (!state.bridgeConnected) {
       $("statusLabel").textContent = "Starting…";
       $("statusDot").style.background = "var(--amber)";
-    } else if (state.updateInfo.state === "offline") {
+    } else if (["downloading", "verifying", "installing", "restarting"].includes(state.appUpdate.state)) {
+      $("statusLabel").textContent = `Updating ${Math.round(state.appUpdate.progress || 0)}%`;
+      $("statusDot").style.background = "var(--rose-accent)";
+    } else if (state.appUpdate.state === "update_available" && state.appUpdate.latest_version) {
+      $("statusLabel").textContent = `Update v${state.appUpdate.latest_version}`;
+      $("statusDot").style.background = "var(--rose-accent)";
+    } else if (state.updateInfo.state === "offline" || state.appUpdate.state === "offline") {
       $("statusLabel").textContent = "Offline · Ready";
       $("statusDot").style.background = "var(--amber)";
     } else {
       $("statusLabel").textContent = "Ready";
       $("statusDot").style.background = "var(--emerald)";
     }
+
+    renderAppUpdateUI();
 
     $("backendSummaryText").textContent = state.backendSummary;
     syncSliders();
@@ -866,11 +888,87 @@
     ["paneHealth", "paneAuth", "paneHelp"].forEach((id, i) => $(id).classList.toggle("hidden", i !== idx));
     ["tabHealthBtn", "tabAuthBtn", "tabHelpBtn"].forEach((id, i) => $(id).classList.toggle("active", i === idx));
   }
-  $("healthBtn").onclick = () => { $("settingsModal").classList.remove("hidden"); };
+
+  function renderAppUpdateUI() {
+    const u = state.appUpdate || {};
+    const st = u.state || "idle";
+    const busy = ["downloading", "verifying", "installing", "restarting"].includes(st);
+    const pct = Math.max(0, Math.min(100, Number(u.progress || 0)));
+
+    $("appUpdateSummary").textContent = u.summary || `v${u.current_version || "1.1.0"}`;
+    $("appUpdateDetails").textContent = u.error || u.details || "";
+    $("checkAppUpdatesBtn").disabled = busy || st === "checking";
+    $("installAppUpdateBtn").classList.toggle("hidden", st !== "update_available" || !u.can_auto_install);
+    $("appUpdateSettingsProgressWrap").classList.toggle("hidden", !busy);
+    $("appUpdateSettingsProgressFill").style.width = `${pct}%`;
+
+    const latest = u.latest_version || u.current_version || "";
+    $("appUpdateModalTitle").textContent = u.latest_version
+      ? `Audio Note Monitor v${u.latest_version} Available`
+      : "Software Update";
+    $("appUpdateModalSubtitle").textContent = `Installed: v${u.current_version || "1.1.0"} → Latest: v${latest}`;
+
+    const hasNotes = Boolean((u.release_notes || "").trim());
+    $("appUpdateNotes").textContent = u.release_notes || "";
+    $("appUpdateNotes").classList.toggle("hidden", !hasNotes);
+
+    $("appUpdateProgressWrap").classList.toggle("hidden", !busy);
+    $("appUpdateProgressLabel").textContent = u.summary || "Updating…";
+    $("appUpdateProgressPct").textContent = `${Math.round(pct)}%`;
+    $("appUpdateProgressFill").style.width = `${pct}%`;
+    $("appUpdateProgressDetail").textContent = u.details || "";
+
+    const errText = u.error || (!u.can_auto_install && !busy ? (u.details || "") : "");
+    $("appUpdateError").textContent = errText;
+    $("appUpdateError").classList.toggle("hidden", !errText);
+
+    $("promptSkipUpdateBtn").classList.toggle("hidden", busy || st !== "update_available" || !u.latest_version);
+    $("promptCancelUpdateBtn").classList.toggle("hidden", st !== "downloading");
+    $("promptLaterUpdateBtn").classList.toggle("hidden", busy);
+    $("promptInstallUpdateBtn").classList.toggle("hidden", busy || !u.can_auto_install || st === "restarting");
+    $("promptOpenReleaseBtn").classList.toggle("hidden", busy || (Boolean(u.can_auto_install) && !u.error));
+  }
+
+  $("healthBtn").onclick = () => {
+    if (["update_available", "downloading", "verifying", "installing", "restarting"].includes(state.appUpdate.state)) {
+      renderAppUpdateUI();
+      $("appUpdateModal").classList.remove("hidden");
+    } else {
+      $("settingsModal").classList.remove("hidden");
+    }
+  };
   $("closeSettingsBtn").onclick = () => { $("settingsModal").classList.add("hidden"); };
   $("tabHealthBtn").onclick = () => setSettingsTab(0);
   $("tabAuthBtn").onclick = () => setSettingsTab(1);
   $("tabHelpBtn").onclick = () => setSettingsTab(2);
+  $("checkAppUpdatesBtn").onclick = () => {
+    state.appUpdate = { ...state.appUpdate, state: "checking", summary: "Checking GitHub for updates…", error: "" };
+    updateChrome();
+    sendCmd("app_update_check", { force: true, allow_prompt: true });
+  };
+  $("installAppUpdateBtn").onclick = () => {
+    state.appUpdate = { ...state.appUpdate, state: "downloading", progress: Math.max(1, state.appUpdate.progress || 0), error: "", summary: "Preparing update…" };
+    renderAppUpdateUI();
+    $("appUpdateModal").classList.remove("hidden");
+    updateChrome();
+    sendCmd("app_update_install");
+  };
+  $("autoAppUpdateCheck").onchange = () => {
+    sendCmd("save_prefs", { patch: { auto_check_app_updates: $("autoAppUpdateCheck").checked } });
+  };
+  $("promptInstallUpdateBtn").onclick = () => $("installAppUpdateBtn").click();
+  $("promptLaterUpdateBtn").onclick = () => {
+    if (state.appUpdate.latest_version) state.dismissedPromptVersion = state.appUpdate.latest_version;
+    $("appUpdateModal").classList.add("hidden");
+  };
+  $("promptSkipUpdateBtn").onclick = () => {
+    const ver = state.appUpdate.latest_version;
+    state.dismissedPromptVersion = ver;
+    $("appUpdateModal").classList.add("hidden");
+    sendCmd("app_update_skip", { version: ver });
+  };
+  $("promptCancelUpdateBtn").onclick = () => sendCmd("app_update_cancel");
+  $("promptOpenReleaseBtn").onclick = () => sendCmd("app_update_open_release", { url: state.appUpdate.release_url });
   $("checkUpdatesBtn").onclick = () => sendCmd("update_check", { auto_install: false, force: true });
   $("upgradeYtdlpBtn").onclick = () => sendCmd("update_upgrade");
   $("deepProbeBtn").onclick = () => sendCmd("health_check", { probe_heavy: true });
@@ -879,7 +977,7 @@
     if (res.path) $("cookiesFileInput").value = res.path;
   };
   $("saveAuthBtn").onclick = () => {
-    sendCmd("save_prefs", { patch: { cookies_browser: $("cookiesBrowserSelect").value, cookies_file: $("cookiesFileInput").value, ytdlp_token: $("poTokenInput").value, auto_update_enabled: $("autoUpdateCheck").checked } });
+    sendCmd("save_prefs", { patch: { cookies_browser: $("cookiesBrowserSelect").value, cookies_file: $("cookiesFileInput").value, ytdlp_token: $("poTokenInput").value, auto_update_enabled: $("autoUpdateCheck").checked, auto_check_app_updates: $("autoAppUpdateCheck").checked } });
   };
   $("revealFolderBtn").onclick = () => apiPost("/api/reveal_app_support");
   $("closeErrorBtn").onclick = () => $("errorModal").classList.add("hidden");
@@ -912,6 +1010,10 @@
         case "ready":
           state.bridgeConnected = true;
           state.backendSummary = msg.backend || "Ready";
+          if (msg.app_version) {
+            state.appUpdate.current_version = msg.app_version;
+            if (!state.appUpdate.latest_version) state.appUpdate.summary = `v${msg.app_version}`;
+          }
           if (msg.inputs) state.inputDevices = msg.inputs;
           if (msg.outputs) state.outputDevices = msg.outputs;
           if (msg.history) state.history = msg.history;
@@ -928,9 +1030,13 @@
             $("cookiesFileInput").value = msg.prefs.cookies_file || "";
             $("poTokenInput").value = msg.prefs.ytdlp_token || "";
             $("autoUpdateCheck").checked = Boolean(msg.prefs.auto_update_enabled ?? true);
+            $("autoAppUpdateCheck").checked = Boolean(msg.prefs.auto_check_app_updates ?? true);
           }
           sendCmd("health_check", { probe_heavy: false });
           sendCmd("update_check", { auto_install: $("autoUpdateCheck").checked, force: false });
+          if ($("autoAppUpdateCheck").checked) {
+            sendCmd("app_update_check", { force: false, allow_prompt: true });
+          }
           updateChrome();
           break;
         case "devices":
@@ -1043,6 +1149,29 @@
             $("updateDetails").textContent = msg.status.details || "";
             updateChrome();
           }
+          break;
+        case "app_update_status":
+          if (msg.status) {
+            state.appUpdate = msg.status;
+            updateChrome();
+            if (
+              msg.status.should_prompt &&
+              msg.status.latest_version &&
+              msg.status.latest_version !== state.dismissedPromptVersion
+            ) {
+              $("appUpdateModal").classList.remove("hidden");
+            }
+          }
+          break;
+        case "app_update_ready_to_restart":
+          state.appUpdate = {
+            ...(msg.status || state.appUpdate),
+            state: "restarting",
+            progress: 100,
+            summary: `Restarting to finish update v${msg.version || state.appUpdate.latest_version}…`,
+          };
+          updateChrome();
+          $("appUpdateModal").classList.remove("hidden");
           break;
         case "error_advice":
           state.jobBusy = false;

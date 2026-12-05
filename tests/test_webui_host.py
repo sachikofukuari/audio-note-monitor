@@ -37,9 +37,10 @@ class WebUIAssetTests(unittest.TestCase):
         self.assertIn("FFT Spectrum · listening…", app_js)
         self.assertIn("setSettingsTab", app_js)
 
-        spec = (PROJECT_ROOT / "windows" / "AudioNoteMonitorV2.spec").read_text(encoding="utf-8")
-        self.assertIn('"anm2/webui"', spec)
-        self.assertIn('"webview"', spec)
+        bundle_script = (PROJECT_ROOT / "packaging" / "build_windows_bundle.py").read_text(encoding="utf-8")
+        self.assertIn("pywebview", bundle_script)
+        nsi = (PROJECT_ROOT / "windows" / "installer.nsi").read_text(encoding="utf-8")
+        self.assertIn("AudioNoteMonitor.pyw", nsi)
 
         node = shutil.which("node")
         if node:

@@ -10,7 +10,7 @@ SetCompressor zlib
 
 !define APP_NAME "Audio Note Monitor"
 !define APP_PUBLISHER "AudioNoteMonitor"
-!define APP_VERSION "1.0.0"
+!define APP_VERSION "1.1.0"
 !define UNINSTALL_REG_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AudioNoteMonitor"
 
 Name "${APP_NAME}"
@@ -44,7 +44,7 @@ Function LaunchApp
     Exec '"$INSTDIR\runtime\pythonw.exe" "$INSTDIR\windows\AudioNoteMonitor.pyw"'
 FunctionEnd
 
-VIProductVersion "1.0.0.0"
+VIProductVersion "1.1.0.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "CompanyName" "${APP_PUBLISHER}"
 VIAddVersionKey "LegalCopyright" "© sachikofukuari"

@@ -10,21 +10,21 @@
 
 <p align="center">
   <a href="https://sachikofukuari.github.io/audio-note-monitor/">Website &amp; Downloads</a> •
-  <a href="https://github.com/sachikofukuari/audio-note-monitor/releases/tag/v1.0.0">Downloads (v1.0.0)</a> •
+  <a href="https://github.com/sachikofukuari/audio-note-monitor/releases/tag/v1.1.0">Downloads (v1.1.0)</a> •
   <a href="#features">Features</a> •
   <a href="#building-from-source">Build from Source</a>
 </p>
 
 ---
 
-## Downloads (`v1.0.0`)
+## Downloads (`v1.1.0`)
 
 | Platform | File | Notes | Download |
 | :--- | :--- | :--- | :--- |
-| **macOS** (Apple Silicon) | `Audio-Note-Monitor-macOS.dmg` | Self-contained app — open the disk image and drag to Applications | [Download `.dmg` (488 MB)](https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.0.0/Audio-Note-Monitor-macOS.dmg) |
-| **Windows 10 / 11** (Installer) | `Audio-Note-Monitor-Windows-Setup.exe` | Self-contained installer with Desktop and Start Menu shortcuts | [Download `Setup.exe` (449 MB)](https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.0.0/Audio-Note-Monitor-Windows-Setup.exe) |
-| **Windows 10 / 11** (Portable) | `Audio-Note-Monitor-Windows-Portable.zip` | Self-contained no-install bundle — unzip and run `Audio Note Monitor.exe` | [Download Portable `.zip` (457 MB)](https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.0.0/Audio-Note-Monitor-Windows-Portable.zip) |
-| **Checksums** | `SHA256SUMS.txt` | SHA-256 verification hashes | [View `SHA256SUMS.txt`](https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.0.0/SHA256SUMS.txt) |
+| **macOS** (Apple Silicon) | `Audio-Note-Monitor-macOS.dmg` | Self-contained app — open the disk image and drag to Applications | [Download `.dmg` (488 MB)](https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.1.0/Audio-Note-Monitor-macOS.dmg) |
+| **Windows 10 / 11** (Installer) | `Audio-Note-Monitor-Windows-Setup.exe` | Self-contained installer with Desktop and Start Menu shortcuts | [Download `Setup.exe` (449 MB)](https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.1.0/Audio-Note-Monitor-Windows-Setup.exe) |
+| **Windows 10 / 11** (Portable) | `Audio-Note-Monitor-Windows-Portable.zip` | Self-contained no-install bundle — unzip and run `Audio Note Monitor.exe` | [Download Portable `.zip` (457 MB)](https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.1.0/Audio-Note-Monitor-Windows-Portable.zip) |
+| **Checksums** | `SHA256SUMS.txt` | SHA-256 verification hashes | [View `SHA256SUMS.txt`](https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.1.0/SHA256SUMS.txt) |
 
 > [!NOTE]
 > - **macOS:** First launch outside the Mac App Store may require right-click → **Open**. Enable **Microphone** and **Screen & System Audio Recording** in System Settings for live capture.
@@ -54,7 +54,7 @@
 - **Microphone & System Audio:** Monitor your microphone or directly capture desktop audio without setting up virtual audio cables.
 - **Live Pitch & Spectrum View:** Watch detected notes on a chromatic piano-roll timeline with zoom, playback scrubbing, and an optional spectrum view.
 - **Song Studio:** Open local audio files or media links, separate vocals from the mix, re-track sensitivity anytime, and keep a local library of analyzed songs.
-- **Runs Locally:** Everything installs in one package and runs locally on your machine with no sign-in or cloud processing.
+- **Runs Locally & Stays Updated:** Everything installs in one package with no sign-in or cloud processing, and the app notifies you on launch when a new release is available so you can install it directly.
 
 ---
 

@@ -4,8 +4,8 @@
 1 24 "launcher_win.manifest"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION 1,1,0,0
+PRODUCTVERSION 1,1,0,0
 FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
 FILEFLAGS 0x0L
 FILEOS VOS__WINDOWS32
@@ -18,11 +18,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "AudioNoteMonitor"
       VALUE "FileDescription", "Audio Note Monitor — Vocal & Song Pitch Monitor"
-      VALUE "FileVersion", "1.0.0.0"
+      VALUE "FileVersion", "1.1.0.0"
       VALUE "InternalName", "Audio Note Monitor"
       VALUE "OriginalFilename", "Audio Note Monitor.exe"
       VALUE "ProductName", "Audio Note Monitor"
-      VALUE "ProductVersion", "1.0.0.0"
+      VALUE "ProductVersion", "1.1.0.0"
     END
   END
   BLOCK "VarFileInfo"

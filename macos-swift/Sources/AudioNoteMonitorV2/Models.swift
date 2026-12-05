@@ -104,6 +104,48 @@ public struct UpdateInfo: Equatable, Sendable {
     )
 }
 
+public struct AppUpdateInfo: Equatable, Sendable {
+    public var state: String
+    public var currentVersion: String
+    public var latestVersion: String
+    public var releaseTag: String
+    public var releaseName: String
+    public var releaseNotes: String
+    public var releaseUrl: String
+    public var assetName: String
+    public var assetSize: Int
+    public var installMode: String
+    public var canAutoInstall: Bool
+    public var shouldPrompt: Bool
+    public var progress: Double
+    public var downloadedBytes: Int
+    public var totalBytes: Int
+    public var summary: String
+    public var details: String
+    public var error: String
+
+    public static let initial = AppUpdateInfo(
+        state: "idle",
+        currentVersion: "1.1.0",
+        latestVersion: "",
+        releaseTag: "",
+        releaseName: "",
+        releaseNotes: "",
+        releaseUrl: "https://github.com/sachikofukuari/audio-note-monitor/releases",
+        assetName: "",
+        assetSize: 0,
+        installMode: "macos_app",
+        canAutoInstall: true,
+        shouldPrompt: false,
+        progress: 0,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        summary: "v1.1.0",
+        details: "",
+        error: ""
+    )
+}
+
 public struct ErrorAdviceDTO: Identifiable, Equatable, Sendable {
     public var id = UUID()
     public var context: String

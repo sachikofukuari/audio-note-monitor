@@ -830,3 +830,32 @@ input[type="range"].rose-slider::-webkit-slider-thumb {
   border-radius: 8px;
   padding: 6px 10px;
 }
+
+.update-notes-box {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+  padding: 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  max-height: 185px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+.update-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.update-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--rose-accent);
+  border-radius: 999px;
+  transition: width 0.16s ease-out;
+}

@@ -54,6 +54,8 @@ from anm2.core.paths import ensure_dirs, ensure_runtime_path, resolve_ca_bundle
 from anm2.core.pipeline import (
     JobCancelled,
     OfflineJobResult,
+    _write_pitch_sidecar,
+    crepe_track_audio_with_raw,
     load_audio_mono,
     parse_timestamp,
     probe_audio_info,
@@ -63,6 +65,14 @@ from anm2.core.pipeline import (
     run_local_file_job,
     run_offline_job,
     validate_remote_url,
+)
+from anm2 import __version__
+from anm2.core.app_updater import (
+    AppUpdateStatus,
+    check_for_app_update,
+    install_app_update,
+    open_release_page,
+    skip_app_update_version,
 )
 from anm2.core.prefs import load_prefs, save_prefs
 from anm2.core.recorder import SessionPlayer
@@ -317,6 +327,11 @@ class BridgeServer:
         self._sr_aca: int = 44100
         self._use_acapella: bool = True
         self._crepe_sens: float = 55.0
+
+        self._app_update_lock = threading.Lock()
+        self._app_update_thread: threading.Thread | None = None
+        self._app_update_cancel = threading.Event()
+        self._latest_app_update: AppUpdateStatus | None = None
 
         self._pump_thread = threading.Thread(
             target=self._telemetry_loop,
@@ -653,6 +668,7 @@ class BridgeServer:
             self._emit_reply(
                 req_id,
                 "ready",
+                app_version=__version__,
                 prefs=prefs,
                 **devs,
                 **hist,
@@ -922,7 +938,70 @@ class BridgeServer:
             if job is None:
                 return
             self.offline_player.stop()
-            self._use_acapella = bool(msg.get("use_acapella", True))
+            want_aca = bool(msg.get("use_acapella", True))
+            self._use_acapella = want_aca
+
+            # Lazy on-demand full-mix pitch tracking when toggled to Full Mix on acapella-only sessions
+            if (
+                not want_aca
+                and (job.full_midi is None or len(job.full_midi) == 0)
+                and self._audio_full is not None
+                and len(self._audio_full) >= 512
+            ):
+                sens_pct = self._crepe_sens
+                audio_full = self._audio_full
+                sr_full = self._sr_full
+
+                def progress(stage: str, pct: float, text: str) -> None:
+                    self.emit(
+                        {
+                            "event": "job_progress",
+                            "stage": stage,
+                            "percent": round(float(pct), 1),
+                            "message": text,
+                        }
+                    )
+
+                def task() -> OfflineJobResult:
+                    ft, fm, fraw = crepe_track_audio_with_raw(
+                        audio_full,
+                        sr_full,
+                        progress=progress,
+                        stage="track_full",
+                        percent_start=5.0,
+                        percent_end=95.0,
+                        hop_s=0.02,
+                        label="full mix",
+                        cancel=self._cancel_event,
+                        sensitive=True,
+                        sensitivity=max(0.0, min(1.0, sens_pct / 100.0)),
+                    )
+                    job.full_t = ft
+                    job.full_midi = fm
+                    job.full_raw = fraw
+                    job.audio_full = audio_full
+                    job.audio_acapella = self._audio_aca
+                    _write_pitch_sidecar(
+                        full_path=Path(job.full_mix_path),
+                        acapella_path=Path(job.acapella_path) if job.acapella_path else None,
+                        title=job.title,
+                        url=job.source_url,
+                        meta=job.meta or {},
+                        sr=int(job.sample_rate or sr_full),
+                        duration=float((job.meta or {}).get("duration") or (len(audio_full) / float(max(1, sr_full)))),
+                        sensitivity=max(0.0, min(1.0, sens_pct / 100.0)),
+                        full_t=ft,
+                        full_midi=fm,
+                        aca_t=job.acapella_t,
+                        aca_midi=job.acapella_midi,
+                        full_raw=fraw,
+                        aca_raw=job.acapella_raw,
+                    )
+                    return job
+
+                self._run_offline_worker(req_id, task)
+                return
+
             ts, ms, duration = self._compute_active_curve(job, crepe_sens=self._crepe_sens)
             voiced_pts = sum(1 for v in ms if v is not None)
             has_aca = (
@@ -1114,6 +1193,104 @@ class BridgeServer:
             threading.Thread(target=run_upg, name="bridge-upgrade", daemon=True).start()
             return
 
+        if cmd == "app_update_check":
+            force = bool(msg.get("force", True))
+            allow_prompt = bool(msg.get("allow_prompt", True))
+
+            def run_app_upd() -> None:
+                try:
+                    st = check_for_app_update(force=force, allow_prompt=allow_prompt)
+                    with self._app_update_lock:
+                        self._latest_app_update = st
+                    self._emit_reply(req_id, "app_update_status", status=dataclasses.asdict(st))
+                except Exception as e:
+                    self._emit_error(req_id, "App Updater", e)
+
+            threading.Thread(target=run_app_upd, name="bridge-app-upd-check", daemon=True).start()
+            return
+
+        if cmd == "app_update_install":
+            def run_app_install() -> None:
+                try:
+                    with self._app_update_lock:
+                        cur = self._latest_app_update
+                    if cur is None or cur.state != "update_available":
+                        cur = check_for_app_update(force=True, allow_prompt=False)
+                        with self._app_update_lock:
+                            self._latest_app_update = cur
+                    if cur.state != "update_available":
+                        self._emit_reply(req_id, "app_update_status", status=dataclasses.asdict(cur))
+                        return
+                    if not cur.can_auto_install:
+                        cur_copy = AppUpdateStatus(**dataclasses.asdict(cur))
+                        cur_copy.state = "error"
+                        cur_copy.error = cur_copy.details or "Automatic update is not supported for this run mode."
+                        self._emit_reply(req_id, "app_update_status", status=dataclasses.asdict(cur_copy))
+                        return
+
+                    self._app_update_cancel.clear()
+
+                    def on_prog(prog_st: AppUpdateStatus) -> None:
+                        with self._app_update_lock:
+                            self._latest_app_update = prog_st
+                        self.emit({"event": "app_update_status", "status": dataclasses.asdict(prog_st)})
+
+                    final_st = install_app_update(
+                        cur,
+                        progress_cb=on_prog,
+                        cancel_event=self._app_update_cancel,
+                    )
+                    with self._app_update_lock:
+                        self._latest_app_update = final_st
+                    if final_st.state == "restarting":
+                        self.emit(
+                            {
+                                "event": "app_update_ready_to_restart",
+                                "version": final_st.latest_version,
+                                "status": dataclasses.asdict(final_st),
+                            }
+                        )
+                except Exception as e:
+                    self._emit_error(req_id, "App Updater", e)
+                finally:
+                    with self._app_update_lock:
+                        if self._app_update_thread is threading.current_thread():
+                            self._app_update_thread = None
+
+            th = threading.Thread(target=run_app_install, name="bridge-app-upd-install", daemon=True)
+            with self._app_update_lock:
+                if self._app_update_thread is None or not self._app_update_thread.is_alive():
+                    self._app_update_thread = th
+                    th.start()
+            return
+
+        if cmd == "app_update_cancel":
+            self._app_update_cancel.set()
+            return
+
+        if cmd == "app_update_skip":
+            ver = str(msg.get("version") or "").strip()
+            if ver:
+                skip_app_update_version(ver)
+            with self._app_update_lock:
+                cur = self._latest_app_update
+                if cur is not None:
+                    cur.should_prompt = False
+                    st_dict = dataclasses.asdict(cur)
+                else:
+                    st_dict = None
+            if st_dict is not None:
+                self._emit_reply(req_id, "app_update_status", status=st_dict)
+            return
+
+        if cmd == "app_update_open_release":
+            try:
+                ok = open_release_page(str(msg.get("url") or "").strip() or None)
+                self._emit_reply(req_id, "app_update_release_opened", ok=bool(ok))
+            except Exception as e:
+                self._emit_error(req_id, "App Updater", e)
+            return
+
         if cmd == "shutdown":
             self.shutdown()
             self._emit_reply(req_id, "bye")
@@ -1123,6 +1300,7 @@ class BridgeServer:
 
     def shutdown(self) -> None:
         self._cancel_event.set()
+        self._app_update_cancel.set()
         self._stop_event.set()
         try:
             self.offline_player.stop()

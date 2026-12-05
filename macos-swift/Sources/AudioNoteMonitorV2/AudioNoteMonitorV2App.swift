@@ -66,6 +66,9 @@ struct AudioNoteMonitorV2App: App {
                     store.showSettingsSheet = true
                 }
                 .keyboardShortcut(",", modifiers: .command)
+                Button("Check for Updates…") {
+                    store.checkAppUpdates(force: true)
+                }
             }
         }
     }

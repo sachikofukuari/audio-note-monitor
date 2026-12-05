@@ -259,6 +259,20 @@
         <div id="paneHealth">
           <div class="settings-box">
             <div class="form-row" style="justify-content:space-between;">
+              <strong id="appUpdateSummary">v1.1.0</strong>
+              <div style="display:flex;gap:8px;">
+                <button id="checkAppUpdatesBtn" class="card-btn">Check for Updates</button>
+                <button id="installAppUpdateBtn" class="card-btn prominent hidden">Install Update &amp; Restart</button>
+              </div>
+            </div>
+            <div id="appUpdateDetails" class="dim" style="font-size:12px;"></div>
+            <div id="appUpdateSettingsProgressWrap" class="hidden" style="display:flex;flex-direction:column;gap:4px;">
+              <div class="update-progress-track"><div id="appUpdateSettingsProgressFill" class="update-progress-fill"></div></div>
+            </div>
+            <label class="form-row"><input id="autoAppUpdateCheck" type="checkbox" checked /> Check for app updates at launch</label>
+          </div>
+          <div class="settings-box" style="margin-top:12px;">
+            <div class="form-row" style="justify-content:space-between;">
               <strong id="updateSummary">Checking tools…</strong>
               <div style="display:flex;gap:8px;">
                 <button id="checkUpdatesBtn" class="card-btn">Check Now</button>
@@ -334,6 +348,39 @@
         <button id="closeErrorBtn" class="card-btn prominent">OK</button>
       </div>
       <div id="errorBody" class="modal-body" style="font-size:13px;white-space:pre-line;"></div>
+    </div>
+  </div>
+
+  <!-- App Update Prompt Modal -->
+  <div id="appUpdateModal" class="modal-backdrop hidden">
+    <div class="modal-sheet lg-surface" style="height:auto;max-height:480px;width:520px;" data-lg-depth="12" data-lg-strength="40" data-lg-cab="2.5">
+      <div class="modal-top">
+        <div>
+          <strong id="appUpdateModalTitle">Update Available</strong>
+          <div id="appUpdateModalSubtitle" class="dim" style="font-size:12px;margin-top:2px;"></div>
+        </div>
+        <div style="flex:1"></div>
+      </div>
+      <div class="modal-body" style="gap:12px;">
+        <div id="appUpdateNotes" class="update-notes-box hidden"></div>
+        <div id="appUpdateProgressWrap" class="hidden" style="display:flex;flex-direction:column;gap:6px;">
+          <div class="form-row" style="justify-content:space-between;">
+            <span id="appUpdateProgressLabel">Downloading…</span>
+            <span id="appUpdateProgressPct" class="mono dim">0%</span>
+          </div>
+          <div class="update-progress-track"><div id="appUpdateProgressFill" class="update-progress-fill"></div></div>
+          <div id="appUpdateProgressDetail" class="dim" style="font-size:11.5px;"></div>
+        </div>
+        <div id="appUpdateError" class="hidden" style="color:var(--coral);font-size:12.5px;"></div>
+        <div class="form-row" style="justify-content:flex-end;gap:8px;margin-top:4px;">
+          <button id="promptSkipUpdateBtn" class="card-btn">Skip This Version</button>
+          <div style="flex:1"></div>
+          <button id="promptCancelUpdateBtn" class="card-btn hidden">Cancel</button>
+          <button id="promptLaterUpdateBtn" class="card-btn">Later</button>
+          <button id="promptOpenReleaseBtn" class="card-btn hidden">Open Release Page</button>
+          <button id="promptInstallUpdateBtn" class="card-btn prominent">Install &amp; Restart</button>
+        </div>
+      </div>
     </div>
   </div>
 

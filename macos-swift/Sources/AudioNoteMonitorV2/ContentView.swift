@@ -173,7 +173,11 @@ struct ContentView: View {
 
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        store.showSettingsSheet = true
+                        if ["update_available", "downloading", "verifying", "installing", "restarting"].contains(store.appUpdateInfo.state) {
+                            store.showAppUpdatePrompt = true
+                        } else {
+                            store.showSettingsSheet = true
+                        }
                     } label: {
                         HStack(spacing: 6) {
                             Circle()
@@ -189,6 +193,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $store.showSettingsSheet) {
             SettingsSheet(store: store)
+        }
+        .sheet(isPresented: $store.showAppUpdatePrompt) {
+            AppUpdatePromptSheet(store: store)
         }
         .alert(
             item: $store.activeErrorAdvice,
@@ -217,6 +224,12 @@ struct ContentView: View {
 
     private var statusDotColor: Color {
         if !store.bridgeConnected { return AppTheme.amberWarn }
+        if ["downloading", "verifying", "installing", "restarting"].contains(store.appUpdateInfo.state) {
+            return AppTheme.roseAccent
+        }
+        if store.appUpdateInfo.state == "update_available" {
+            return AppTheme.roseAccent
+        }
         if store.healthItems.contains(where: { $0.status == "error" }) { return AppTheme.coralError }
         switch store.updateInfo.state {
         case "checking", "updating": return AppTheme.amberWarn
@@ -227,6 +240,12 @@ struct ContentView: View {
 
     private var statusPillLabel: String {
         if !store.bridgeConnected { return "Starting…" }
+        if ["downloading", "verifying", "installing", "restarting"].contains(store.appUpdateInfo.state) {
+            return "Updating \(Int(store.appUpdateInfo.progress))%"
+        }
+        if store.appUpdateInfo.state == "update_available", !store.appUpdateInfo.latestVersion.isEmpty {
+            return "Update v\(store.appUpdateInfo.latestVersion)"
+        }
         switch store.updateInfo.state {
         case "checking", "updating": return "Updating"
         case "offline": return "Offline · Ready"

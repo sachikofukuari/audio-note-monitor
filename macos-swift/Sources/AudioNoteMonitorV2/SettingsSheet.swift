@@ -47,6 +47,53 @@ struct SettingsSheet: View {
     private var updatesAndHealthTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                GroupBox("App Updates") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Label(store.appUpdateInfo.summary.isEmpty ? "v\(store.appUpdateInfo.currentVersion)" : store.appUpdateInfo.summary, systemImage: appUpdateIcon)
+                                .font(.headline)
+                            Spacer()
+                            Button("Check for Updates") {
+                                store.checkAppUpdates(force: true)
+                            }
+                            .disabled(isAppUpdating)
+
+                            if store.appUpdateInfo.state == "update_available" {
+                                if store.appUpdateInfo.canAutoInstall {
+                                    Button("Install Update & Restart") {
+                                        store.installAppUpdate()
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(AppTheme.roseAccent)
+                                } else {
+                                    Button("Open Release Page") {
+                                        store.openAppReleasePage()
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(AppTheme.roseAccent)
+                                }
+                            }
+                        }
+
+                        if !store.appUpdateInfo.details.isEmpty {
+                            Text(store.appUpdateInfo.details)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        if isAppUpdating {
+                            ProgressView(value: store.appUpdateInfo.progress, total: 100)
+                                .tint(AppTheme.roseAccent)
+                        }
+
+                        Toggle("Check for app updates at launch", isOn: $store.autoCheckAppUpdates)
+                            .onChange(of: store.autoCheckAppUpdates) { _, _ in
+                                store.saveAuthSettings()
+                            }
+                    }
+                    .padding(6)
+                }
+
                 GroupBox("yt-dlp & Remote Challenge Auto-Updater") {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -199,6 +246,23 @@ struct SettingsSheet: View {
         }
     }
 
+    private var isAppUpdating: Bool {
+        ["checking", "downloading", "verifying", "installing", "restarting"].contains(store.appUpdateInfo.state)
+    }
+
+    private var appUpdateIcon: String {
+        switch store.appUpdateInfo.state {
+        case "update_available", "downloading", "verifying", "installing", "restarting":
+            return "arrow.down.circle.fill"
+        case "up_to_date", "idle":
+            return "checkmark.seal.fill"
+        case "checking":
+            return "arrow.triangle.2.circlepath"
+        default:
+            return "exclamationmark.triangle.fill"
+        }
+    }
+
     private var updateIcon: String {
         switch store.updateInfo.state {
         case "up_to_date": return "checkmark.seal.fill"
@@ -214,5 +278,111 @@ struct SettingsSheet: View {
         case "warn": return AppTheme.amberWarn
         default: return AppTheme.coralError
         }
+    }
+}
+
+struct AppUpdatePromptSheet: View {
+    @Bindable var store: AppStore
+
+    private var isBusy: Bool {
+        ["downloading", "verifying", "installing", "restarting"].contains(store.appUpdateInfo.state)
+    }
+
+    var body: some View {
+        let info = store.appUpdateInfo
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.down.app.fill")
+                    .font(.system(size: 30))
+                    .foregroundStyle(AppTheme.roseAccent)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(info.latestVersion.isEmpty ? "Software Update" : "Audio Note Monitor v\(info.latestVersion) Available")
+                        .font(.title3.weight(.semibold))
+                    Text("Installed: v\(info.currentVersion) → Latest: v\(info.latestVersion.isEmpty ? info.currentVersion : info.latestVersion)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+
+            if !info.releaseNotes.isEmpty {
+                ScrollView {
+                    Text(info.releaseNotes)
+                        .font(.callout)
+                        .foregroundStyle(.primary.opacity(0.92))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(10)
+                }
+                .frame(minHeight: 110, maxHeight: 190)
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+            }
+
+            if isBusy {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(info.summary)
+                            .font(.subheadline.weight(.medium))
+                        Spacer()
+                        Text("\(Int(info.progress))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    ProgressView(value: info.progress, total: 100)
+                        .tint(AppTheme.roseAccent)
+                    if !info.details.isEmpty {
+                        Text(info.details)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else if !info.error.isEmpty {
+                Text(info.error)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.coralError)
+            } else if !info.details.isEmpty {
+                Text(info.details)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack {
+                if isBusy {
+                    if info.state == "downloading" {
+                        Button("Cancel") {
+                            store.cancelAppUpdate()
+                        }
+                    }
+                    Spacer()
+                } else {
+                    if !info.latestVersion.isEmpty && info.state == "update_available" {
+                        Button("Skip This Version") {
+                            store.skipAppUpdate()
+                        }
+                    }
+                    Spacer()
+                    Button("Later") {
+                        store.dismissAppUpdatePrompt()
+                    }
+                    if !info.canAutoInstall || !info.error.isEmpty {
+                        Button("Open Release Page") {
+                            store.openAppReleasePage()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(AppTheme.roseAccent)
+                    }
+                    if info.canAutoInstall && info.state != "restarting" {
+                        Button("Install & Restart") {
+                            store.installAppUpdate()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(AppTheme.roseAccent)
+                    }
+                }
+            }
+        }
+        .padding(22)
+        .frame(width: 500)
+        .interactiveDismissDisabled(isBusy)
     }
 }

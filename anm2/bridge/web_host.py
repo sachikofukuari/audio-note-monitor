@@ -67,9 +67,13 @@ class WebBridgeHub:
         self._ever_connected = False
         self._cmd_lock = threading.Lock()
         self._shutting_down = False
+        self._quit_cb = None
         self.auth_token = secrets.token_urlsafe(32)
         self.server = BridgeServer(_DevNullStream())
         self.server.emit = self._fanout_emit  # type: ignore[method-assign]
+
+    def set_quit_callback(self, cb) -> None:
+        self._quit_cb = cb
 
     @property
     def ever_connected(self) -> bool:
@@ -113,6 +117,24 @@ class WebBridgeHub:
                         q.put_nowait(line)
                     except Exception:
                         pass
+
+        if payload.get("event") == "app_update_ready_to_restart":
+            def _restart_exit() -> None:
+                time.sleep(0.35)
+                cb = self._quit_cb
+                if cb is not None:
+                    try:
+                        cb()
+                    except Exception:
+                        pass
+                time.sleep(2.5)
+                try:
+                    self.shutdown()
+                except Exception:
+                    pass
+                os._exit(0)
+
+            threading.Thread(target=_restart_exit, name="anm2-update-exit", daemon=True).start()
 
     def dispatch(self, cmd: dict[str, Any]) -> None:
         with self._cmd_lock:
@@ -643,6 +665,7 @@ def launch_windows_webui() -> bool:
                             win.events.shown += lambda: _apply_windows_dwm_to_title("Audio Note Monitor")
                         except Exception:
                             pass
+                    hub.set_quit_callback(win.destroy)
                     gui_backend = "edgechromium" if sys.platform == "win32" else None
                     webview.start(gui=gui_backend)
                     return True
@@ -673,6 +696,7 @@ def launch_windows_webui() -> bool:
                             "--disable-features=TranslateUI",
                         ]
                     )
+                    hub.set_quit_callback(getattr(proc, "terminate", None))
                     rc = proc.wait()
                     elapsed = time.monotonic() - t0
                     if elapsed < 2.5:

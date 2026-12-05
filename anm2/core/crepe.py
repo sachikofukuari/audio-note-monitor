@@ -132,11 +132,13 @@ def preload_async(
                     on_ready(False, "YIN/HPS")
                 return
             dev = pick_device()
+            chosen_model = None
             if warm_model:
                 tr = get_crepe_tracker()
                 if tr is not None:
                     tr.warm_up()
-            label = f"CREPE full · {dev.upper()}"
+                    chosen_model = tr.model_name
+            label = f"CREPE {chosen_model or 'full'} · {dev.upper()}"
             if on_ready:
                 on_ready(True, label)
         except Exception:
@@ -212,15 +214,7 @@ class CrepePitchTracker:
                 return
             dummy = torch.zeros(1, self.WINDOW_SAMPLES, dtype=torch.float32, device=self.device)
             with torch.inference_mode():
-                probs = torchcrepe.infer(dummy, model=self.model_name, device=self.device)
-                probs_t = probs.reshape(1, 1, 360).transpose(1, 2)
-                torchcrepe.postprocess(
-                    probs_t,
-                    fmin=self.fmin,
-                    fmax=self.fmax,
-                    decoder=self._decoder,
-                    return_periodicity=True,
-                )
+                _ = torchcrepe.infer(dummy, model=self.model_name, device=self.device)
             if self.device == "mps":
                 try:
                     torch.mps.synchronize()
@@ -300,6 +294,8 @@ class CrepePitchTracker:
         samples: np.ndarray,
         sample_rate: int,
     ) -> tuple[Optional[float], float]:
+        from .pitch_post import disambiguate_single_frame_octave
+
         torch = self._torch
         torchcrepe = self._torchcrepe
 
@@ -320,19 +316,17 @@ class CrepePitchTracker:
             frame = audio - audio.mean(dim=1, keepdim=True)
             std = torch.clamp(frame.std(dim=1, keepdim=True), min=1e-10)
             frame = frame / std
-            probs = torchcrepe.infer(frame, model=self.model_name, device=self.device)
-            probs_t = probs.reshape(1, 1, 360).transpose(1, 2)
-            pitch, periodicity = torchcrepe.postprocess(
-                probs_t,
-                fmin=self.fmin,
-                fmax=self.fmax,
-                decoder=self._decoder,
-                return_periodicity=True,
-            )
+            probs_t = torchcrepe.infer(frame, model=self.model_name, device=self.device)
+            probs = probs_t[0].detach().float().cpu().numpy()
         self._warm = True
 
-        raw_hz = float(pitch[0, 0].item())
-        conf = float(periodicity[0, 0].item())
+        raw_hz, conf, _odd = disambiguate_single_frame_octave(
+            probs,
+            x16,
+            fmin=self.fmin,
+            fmax=self.fmax,
+            sr=self.TARGET_SR,
+        )
 
         if (
             not np.isfinite(raw_hz)
@@ -346,8 +340,12 @@ class CrepePitchTracker:
         if self._smooth_log is None or self.smooth >= 0.999:
             self._smooth_log = log_raw
         else:
-            a = self.smooth
-            self._smooth_log = a * log_raw + (1.0 - a) * self._smooth_log
+            semi_jump = abs(12.0 * (log_raw - self._smooth_log))
+            if semi_jump <= 2.5:
+                a = self.smooth
+                self._smooth_log = a * log_raw + (1.0 - a) * self._smooth_log
+            else:
+                self._smooth_log = log_raw
 
         return float(2.0 ** self._smooth_log), conf
 
@@ -356,21 +354,30 @@ _tracker: CrepePitchTracker | None = None
 _tracker_lock = threading.Lock()
 
 
-def get_crepe_tracker(model: str = "full") -> CrepePitchTracker | None:
-    """Shared tracker — ``full`` model on best device (MPS/CUDA/CPU)."""
+def default_crepe_model(device: str) -> str:
+    """Use CREPE `full` on MPS/CUDA GPUs and `tiny` on CPU-only hosts."""
+    forced = (os.environ.get("AUDIO_NOTE_MONITOR_CREPE_MODEL") or "").strip().lower()
+    if forced in ("full", "tiny"):
+        return forced
+    return "full" if device in ("mps", "cuda") else "tiny"
+
+
+def get_crepe_tracker(model: str | None = None) -> CrepePitchTracker | None:
+    """Shared tracker using best model/device (`full` on GPU, `tiny` on CPU)."""
     global _tracker
     if not crepe_available():
         return None
     with _tracker_lock:
         want_device = pick_device()
+        want_model = model if model in ("full", "tiny") else default_crepe_model(want_device)
         if (
             _tracker is None
-            or getattr(_tracker, "model_name", None) != model
+            or getattr(_tracker, "model_name", None) != want_model
             or getattr(_tracker, "device", None) != want_device
         ):
             try:
                 _tracker = CrepePitchTracker(
-                    model=model,
+                    model=want_model,
                     fmin=50,
                     fmax=2000,
                     smooth=0.55,
@@ -378,7 +385,7 @@ def get_crepe_tracker(model: str = "full") -> CrepePitchTracker | None:
                     decoder="weighted_argmax",
                 )
             except Exception:
-                if model != "tiny":
+                if want_model != "tiny":
                     try:
                         _tracker = CrepePitchTracker(
                             model="tiny",

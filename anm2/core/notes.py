@@ -452,34 +452,32 @@ class OctaveStabilizer:
             return raw
 
         agree = self._count_agree(raw)
-        need = min(self.agree_count, max(2, len(self._raw) // 2 + 1))
+        is_octave_jump = 10.5 <= jump <= 13.5
+        if is_octave_jump:
+            # Guard against +/-1 octave harmonic lock-ons until sustained across >= 3 frames
+            if agree >= max(3, self.agree_count):
+                self._last = raw
+                return raw
+            near = _nearest_octave(raw, last, fmin, fmax)
+            if abs(_semis(near, last)) <= self.follow_semitones:
+                self._last = near
+                return near
+            return last
+
+        # Genuine melodic leaps snap cleanly once 2 recent frames agree (no midpoint smear)
+        need = min(2, len(self._raw))
         if agree >= need:
             self._last = raw
             return raw
 
         near = _nearest_octave(raw, last, fmin, fmax)
-        near_jump = abs(_semis(near, last))
-        med = self._median_raw()
-        if near_jump <= self.follow_semitones and med is not None:
-            if abs(_semis(med, near)) <= self.agree_semitones and abs(
-                _semis(med, raw)
-            ) > self.agree_semitones:
+        if abs(_semis(near, last)) <= self.follow_semitones:
+            med = self._median_raw()
+            if med is not None and abs(_semis(med, near)) <= self.agree_semitones:
                 self._last = near
                 return near
 
-        if med is not None and len(self._raw) >= 3:
-            if abs(_semis(med, raw)) <= self.agree_semitones:
-                self._last = med
-                return med
-            blended = last * 0.55 + raw * 0.45
-            if len(self._raw) >= 4 and agree >= 2:
-                self._last = raw
-                return raw
-            self._last = float(blended)
-            return self._last
-
-        self._last = float(0.5 * last + 0.5 * raw)
-        return self._last
+        return last
 
 
 def compute_spectrum(

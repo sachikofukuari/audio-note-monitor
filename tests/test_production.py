@@ -250,101 +250,24 @@ class TestProductionV2(unittest.TestCase):
             self.assertEqual(st.state, "offline")
 
     def test_headless_ui_and_startup_time(self) -> None:
-        env = dict(os.environ)
-        env["QT_QPA_PLATFORM"] = "offscreen"
         code = (
-            "import sys, time\n"
+            "import time\n"
             "t0 = time.perf_counter()\n"
-            "from PyQt6.QtCore import Qt\n"
-            "from PyQt6.QtWidgets import QApplication, QComboBox, QWidget\n"
-            "from anm2.core.prefs import load_prefs, save_prefs\n"
-            "from anm2.ui.theme import apply_theme, is_dark_mode\n"
-            "from anm2.ui.main_window import MonitorWindow\n"
-            "from anm2.ui.diagnostics_dialog import DiagnosticsDialog\n"
-            "orig_prefs = dict(load_prefs())\n"
-            "app = QApplication(sys.argv)\n"
-            "try:\n"
-            "    apply_theme(app, dark=True)\n"
-            "    win = MonitorWindow()\n"
-            "    win.show()\n"
-            "    app.processEvents()\n"
-            "    elapsed = time.perf_counter() - t0\n"
-            "    assert is_dark_mode() is True\n"
-            "    win._set_dark_mode(False)\n"
-            "    app.processEvents()\n"
-            "    assert is_dark_mode() is True and win._prefs['dark_mode'] is True\n"
-            "    assert not hasattr(win, 'theme_btn'), 'theme_btn should be removed in Dark-Only mode'\n"
-            "    win.resize(1240, 820)\n"
-            "    app.processEvents()\n"
-            "    assert win.output_combo.width() >= 360, f'output_combo too narrow at 1240w: {win.output_combo.width()}'\n"
-            "    for cmb in (win.output_combo, win.device_combo):\n"
-            "        assert getattr(cmb, '_glass_combo_installed', False) is True\n"
-            "        pop = cmb.view().window()\n"
-            "        assert pop.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground) is True\n"
-            "    assert win.offline_tab.history_list.viewport().testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground) is True\n"
-            "    win.resize(940, 640)\n"
-            "    win.offline_tab.history_btn.setChecked(True)\n"
-            "    app.processEvents()\n"
-            "    rects = win.seg_tabs.segment_rects()\n"
-            "    assert len(rects) == 2\n"
-            "    assert rects[0].width() > 0 and rects[1].width() > 0\n"
-            "    assert rects[0].right() < rects[1].left(), f'Tabs overlap: {rects}'\n"
-            "    assert win.seg_tabs.width() >= rects[1].right(), (win.seg_tabs.width(), rects)\n"
-            "    assert win.seg_tabs.geometry().right() < win.output_combo.geometry().left(), (\n"
-            "        win.seg_tabs.geometry().right(), win.output_combo.geometry().left()\n"
-            "    )\n"
-            "    assert win.output_combo.width() >= 165, f'output_combo too narrow at 940w: {win.output_combo.width()}'\n"
-            "    hp = win.offline_tab.history_panel\n"
-            "    assert hp.findChild(QWidget, 'cookies_browser_combo') is None\n"
-            "    assert not hp.findChildren(QComboBox)\n"
-            "    assert not hasattr(win.offline_tab, 'cookies_browser_combo')\n"
-            "    assert not hasattr(win.offline_tab, 'ytdlp_token_edit')\n"
-            "    dlg = DiagnosticsDialog(win)\n"
-            "    assert hasattr(dlg, 'cookies_browser_combo') and hasattr(dlg, 'ytdlp_token_edit')\n"
-            "    assert getattr(dlg.cookies_browser_combo, '_glass_combo_installed', False) is True\n"
-            "    assert dlg.cookies_browser_combo.view().window().testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground) is True\n"
-            "    assert len(dlg.seg.segment_rects()) == 3 and dlg.stack.count() == 3\n"
-            "    dlg.focus_issue('youtube_403_sabr')\n"
-            "    assert dlg.stack.currentIndex() == 2\n"
-            "    dlg.close()\n"
-            "    win.seg_tabs.setCurrentIndex(1, emit=True)\n"
-            "    app.processEvents()\n"
-            "    rp = win.offline_tab.readout_pill\n"
-            "    rpw = rp.parentWidget()\n"
-            "    assert abs(rp.geometry().center().x() - rpw.rect().center().x()) <= 3, (rp.geometry(), rpw.rect())\n"
-            "    assert win.offline_tab.note_label.minimumWidth() >= 88\n"
-            "    assert '38px' in win.offline_tab.note_label.styleSheet()\n"
-            "    win.seg_tabs.setCurrentIndex(0, emit=True)\n"
-            "    app.processEvents()\n"
-            "    win.offline_tab.history_btn.setChecked(True)\n"
-            "    app.processEvents()\n"
-            "    win.offline_tab.history_btn.setChecked(False)\n"
-            "    app.processEvents()\n"
-            "    win.spec_btn.setChecked(True)\n"
-            "    app.processEvents()\n"
-            "    win.spec_btn.setChecked(False)\n"
-            "    app.processEvents()\n"
-            "    win.note_card.set_active_glow(True)\n"
-            "    app.processEvents()\n"
-            "    win.note_card.set_active_glow(False)\n"
-            "    app.processEvents()\n"
-            "    win.close()\n"
-            "    print(f'STARTUP_SEC={elapsed:.3f}')\n"
-            "    assert elapsed < 1.5, f'Startup too slow: {elapsed:.3f}s'\n"
-            "finally:\n"
-            "    save_prefs(orig_prefs)\n"
+            "import anm2.bridge.server\n"
+            "import anm2.bridge.web_host\n"
+            "elapsed = time.perf_counter() - t0\n"
+            "print(f'STARTUP_SEC={elapsed:.3f}')\n"
+            "assert elapsed < 1.5, f'Bridge/WebHost startup too slow: {elapsed:.3f}s'\n"
         )
         r = subprocess.run(
             [sys.executable, "-c", code],
             cwd=str(PROJECT_ROOT),
-            env=env,
             capture_output=True,
             text=True,
             timeout=15,
         )
         self.assertEqual(r.returncode, 0, msg=r.stderr + r.stdout)
         self.assertIn("STARTUP_SEC=", r.stdout)
-        self.assertNotIn("Populating font family aliases", r.stderr)
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS SwiftUI Liquid Glass test")
     def test_macos_swiftui_liquid_glass_and_bundle(self) -> None:
@@ -383,39 +306,6 @@ class TestProductionV2(unittest.TestCase):
             self.assertEqual(r.returncode, 0, msg=r.stderr + r.stdout)
 
     def test_120hz_animations_and_overlays(self) -> None:
-        off_env = dict(os.environ)
-        off_env["QT_QPA_PLATFORM"] = "offscreen"
-        off_code = (
-            "import sys\n"
-            "from PyQt6.QtCore import QEventLoop\n"
-            "from PyQt6.QtWidgets import QApplication\n"
-            "from anm2.ui.animations import PreciseAnimation120Hz, ease_out_cubic\n"
-            "app = QApplication(sys.argv)\n"
-            "vals = []\n"
-            "anim = PreciseAnimation120Hz(duration_ms=160, easing=ease_out_cubic, interval_ms=3)\n"
-            "assert anim.state() == anim.State.Stopped\n"
-            "anim.valueChanged.connect(vals.append)\n"
-            "loop = QEventLoop()\n"
-            "anim.finished.connect(loop.quit)\n"
-            "anim.start()\n"
-            "assert anim.state() == anim.State.Running\n"
-            "loop.exec()\n"
-            "assert anim.state() == anim.State.Stopped\n"
-            "assert vals[0] == 0.0 and vals[-1] == 1.0\n"
-            "assert anim.fps >= 120.0, f'Expected >=120 FPS, got {anim.fps:.1f}'\n"
-            "print(f'OFFSCREEN_120HZ_OK fps={anim.fps:.1f}')\n"
-        )
-        r_off = subprocess.run(
-            [sys.executable, "-c", off_code],
-            cwd=str(PROJECT_ROOT),
-            env=off_env,
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        self.assertEqual(r_off.returncode, 0, msg=r_off.stderr + r_off.stdout)
-        self.assertIn("OFFSCREEN_120HZ_OK", r_off.stdout)
-
         # Windows WebUI animation & Liquid Glass SVG shader invariants
         webui_dir = PROJECT_ROOT / "anm2" / "webui"
         app_js = (webui_dir / "app.js").read_text(encoding="utf-8")
@@ -455,7 +345,6 @@ class TestProductionV2(unittest.TestCase):
         from anm2.core.audio_io import pick_best_input_device, rank_input_device
         from anm2.core.paths import resolve_platform_dirs
         from anm2.core.system_audio import WindowsSystemAudioCapture, system_audio_label
-        from anm2.ui.windows_glass import apply_windows_glass
 
         win_env = {
             "APPDATA": "/tmp/Roaming",
@@ -479,13 +368,11 @@ class TestProductionV2(unittest.TestCase):
 
         cap = WindowsSystemAudioCapture(None, lambda x: None)
         cap.stop()
-        self.assertEqual(apply_windows_glass(mock.MagicMock()), "software")
 
         for rel in (
             "windows/AppIcon.ico",
             "windows/Audio Note Monitor.exe",
             "windows/AudioNoteMonitor.pyw",
-            "windows/AudioNoteMonitorV2.spec",
             "windows/installer.nsi",
             "windows/launcher_win.c",
             "windows/launcher_win.rc",

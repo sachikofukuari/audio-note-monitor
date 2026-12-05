@@ -36,7 +36,7 @@ from .system_audio import (
     system_audio_available,
 )
 from .vocal import (
-    DemucsVocalWorker,
+    MonoRing,
     prefer_singing_octave,
     prepare_full_mix_chunk,
 )
@@ -75,6 +75,8 @@ class AudioEngine:
         self.fmin = PITCH_FMIN
         self.fmax = PITCH_FMAX
         self._octave = OctaveStabilizer()
+        self._voiced_active = False
+        self._unvoiced_streak = 0
         self.recorder = SessionRecorder(
             sample_rate=SAMPLE_RATE, max_seconds=AUDIO_STORE_SECONDS
         )
@@ -82,13 +84,7 @@ class AudioEngine:
         self._crepe = None
         self._use_crepe = crepe_available()
         self.acapella_mode = True
-        self._demucs = DemucsVocalWorker(
-            sample_rate=SAMPLE_RATE,
-            chunk_seconds=2.5,
-            hop_seconds=1.0,
-            device="cpu",
-            use_demucs_blend=False,
-        )
+        self._vocal_ring = MonoRing(SAMPLE_RATE, max_seconds=1.0)
         self.demucs_status = "off"
         self.engine_error: str | None = None
         self._analyze_stop = threading.Event()
@@ -128,14 +124,18 @@ class AudioEngine:
             mono = (0.5 * (left + right)).astype(np.float32)
             if not self.acapella_mode:
                 try:
-                    self._demucs.push_stereo(left, right)
+                    self._vocal_ring.write(
+                        prepare_full_mix_chunk(arr[:, :2], self.sample_rate, instrumental_keep=0.45)
+                    )
                 except Exception:
                     pass
         else:
             mono = arr.reshape(-1)
             if not self.acapella_mode:
                 try:
-                    self._demucs.push_mono(mono)
+                    self._vocal_ring.write(
+                        prepare_full_mix_chunk(mono, self.sample_rate, instrumental_keep=0.45)
+                    )
                 except Exception:
                     pass
 
@@ -172,6 +172,8 @@ class AudioEngine:
         self._filled = False
         self.running = True
         self._octave.reset()
+        self._voiced_active = False
+        self._unvoiced_streak = 0
 
         if crepe_available():
             self._crepe = get_crepe_tracker()
@@ -253,14 +255,8 @@ class AudioEngine:
         self._analyze_thread.start()
 
     def _sync_demucs_worker(self) -> None:
-        if self.running and not self.acapella_mode:
-            ok = self._demucs.start(sample_rate=self.sample_rate)
-            self.demucs_status = (
-                self._demucs.status if ok else (self._demucs.error or "unavailable")
-            )
-        else:
-            self._demucs.stop()
-            self.demucs_status = "off"
+        self._vocal_ring.reset(self.sample_rate)
+        self.demucs_status = "live" if (self.running and not self.acapella_mode) else "off"
 
     def set_acapella_mode(self, acapella: bool) -> None:
         self.acapella_mode = bool(acapella)
@@ -274,10 +270,9 @@ class AudioEngine:
         if thread is not None and thread.is_alive():
             thread.join(timeout=0.8)
         self._analyze_thread = None
-        try:
-            self._demucs.stop()
-        except Exception:
-            pass
+        self._vocal_ring.reset()
+        self._voiced_active = False
+        self._unvoiced_streak = 0
         self.demucs_status = "off"
         if self._stream is not None:
             try:
@@ -341,8 +336,8 @@ class AudioEngine:
                 max_n = int(0.10 * self.sample_rate)
 
                 if full_mix:
-                    self.demucs_status = self._demucs.status
-                    buf = self._demucs.latest_vocals(max_n)
+                    self.demucs_status = "live"
+                    buf = self._vocal_ring.latest(max_n)
                     if buf is None or len(buf) < 256:
                         raw_mix = self._snapshot()
                         if raw_mix is not None and len(raw_mix) >= 256:
@@ -378,11 +373,15 @@ class AudioEngine:
 
                 pitch = None
                 sens = self.sensitivity
-                if level >= sens:
+                enter_level = sens
+                stay_level = sens * 0.65
+                level_ok = level >= (stay_level if self._voiced_active else enter_level)
+
+                if level_ok:
                     if self._use_crepe and self._crepe is not None:
                         self._crepe.fmin = 50.0
                         self._crepe.fmax = 2000.0
-                        self._crepe.conf_threshold = 0.15
+                        self._crepe.conf_threshold = 0.09 if self._voiced_active else 0.15
                         self._crepe.smooth = 0.55
                         try:
                             raw, conf = self._crepe.estimate(
@@ -390,13 +389,18 @@ class AudioEngine:
                             )
                         except Exception:
                             raw, conf = None, 0.0
-                        conf_need = 0.22 if full_mix else 0.15
+                        conf_enter = 0.22 if full_mix else 0.15
+                        conf_need = (conf_enter * 0.60) if self._voiced_active else conf_enter
                         if raw is not None and conf >= conf_need:
-                            pitch = float(raw)
+                            cand = float(raw)
                             if full_mix:
-                                pitch = prefer_singing_octave(pitch, prev_pitch)
-                                if pitch < 95.0 and conf < 0.40:
-                                    pitch = None
+                                cand = prefer_singing_octave(cand, prev_pitch)
+                            if full_mix and cand < 95.0 and conf < 0.35:
+                                cand = None
+                            if cand is not None:
+                                pitch = self._octave.process(
+                                    cand, fmin=self.fmin, fmax=self.fmax
+                                )
                     else:
                         raw = detect_pitch(
                             filtered,
@@ -411,6 +415,17 @@ class AudioEngine:
                             pitch = prefer_singing_octave(
                                 float(pitch), prev_pitch
                             )
+
+                if pitch is not None:
+                    self._voiced_active = True
+                    self._unvoiced_streak = 0
+                elif self._voiced_active and self._unvoiced_streak < 2 and level >= stay_level and prev_pitch is not None:
+                    # Tolerate up to 2 micro-dropout frames (~45 ms) to avoid jagged chart gaps
+                    self._unvoiced_streak += 1
+                    pitch = float(prev_pitch)
+                else:
+                    self._voiced_active = False
+                    self._unvoiced_streak = 0
 
                 note = frequency_to_note(pitch)
 

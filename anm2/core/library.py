@@ -354,6 +354,7 @@ def load_entry_as_result(entry: HistoryEntry) -> OfflineJobResult:
     full_t = np.zeros(0, dtype=np.float64)
     full_midi = np.zeros(0, dtype=np.float64)
     aca_t = aca_midi = None
+    full_raw = aca_raw = None
     sr = entry.sample_rate
     extra_meta: dict[str, Any] = {}
 
@@ -373,9 +374,21 @@ def load_entry_as_result(entry: HistoryEntry) -> OfflineJobResult:
             )
             return t, m
 
+        def _raw_dict(key_r: str) -> dict[str, np.ndarray] | None:
+            d = data.get(key_r)
+            if isinstance(d, dict) and d.get("hz"):
+                return {
+                    "raw_hz": np.asarray(d["hz"], dtype=np.float64),
+                    "raw_conf": np.asarray(d["conf"], dtype=np.float64),
+                    "raw_rms": np.asarray(d["rms"], dtype=np.float64),
+                }
+            return None
+
         full_t, full_midi = _arr("full_t", "full_midi")
+        full_raw = _raw_dict("full_raw")
         if data.get("acapella_t") is not None:
             aca_t, aca_midi = _arr("acapella_t", "acapella_midi")
+            aca_raw = _raw_dict("acapella_raw")
         if data.get("acapella") and Path(data["acapella"]).is_file():
             aca_path = Path(data["acapella"])
 
@@ -404,6 +417,8 @@ def load_entry_as_result(entry: HistoryEntry) -> OfflineJobResult:
             "from_history": True,
             **extra_meta,
         },
+        full_raw=full_raw,
+        acapella_raw=aca_raw,
     )
 
 

@@ -89,6 +89,10 @@ public final class AppStore {
     public var ytdlpToken: String = ""
     public var autoUpdateEnabled: Bool = true
     public var updateInfo: UpdateInfo = .initial
+    public var autoCheckAppUpdates: Bool = true
+    public var appUpdateInfo: AppUpdateInfo = .initial
+    public var showAppUpdatePrompt: Bool = false
+    private var dismissedPromptVersion: String = ""
     public var healthItems: [HealthItem] = []
     public var isCheckingHealth: Bool = false
 
@@ -121,8 +125,8 @@ public final class AppStore {
             activeErrorAdvice = ErrorAdviceDTO(
                 context: "Startup",
                 title: "Audio Engine Bridge Failed",
-                summary: "Could not start the local Python audio & AI worker.",
-                steps: ["Verify Python 3.14 arm64 + numpy + sounddevice are installed."],
+                summary: "Could not start the local Python audio worker.",
+                steps: ["Restart the app or run an integrity check on the bundled runtime."],
                 raw: error.localizedDescription
             )
         }
@@ -548,12 +552,51 @@ public final class AppStore {
         send("update_upgrade")
     }
 
+    public func checkAppUpdates(force: Bool = true) {
+        appUpdateInfo.state = "checking"
+        appUpdateInfo.summary = "Checking GitHub for updates…"
+        appUpdateInfo.error = ""
+        send("app_update_check", ["force": force, "allow_prompt": true])
+    }
+
+    public func installAppUpdate() {
+        appUpdateInfo.state = "downloading"
+        appUpdateInfo.progress = max(1, appUpdateInfo.progress)
+        appUpdateInfo.error = ""
+        appUpdateInfo.summary = "Preparing update…"
+        showAppUpdatePrompt = true
+        send("app_update_install")
+    }
+
+    public func cancelAppUpdate() {
+        send("app_update_cancel")
+    }
+
+    public func skipAppUpdate() {
+        let ver = appUpdateInfo.latestVersion
+        dismissedPromptVersion = ver
+        showAppUpdatePrompt = false
+        send("app_update_skip", ["version": ver])
+    }
+
+    public func dismissAppUpdatePrompt() {
+        if !appUpdateInfo.latestVersion.isEmpty {
+            dismissedPromptVersion = appUpdateInfo.latestVersion
+        }
+        showAppUpdatePrompt = false
+    }
+
+    public func openAppReleasePage() {
+        send("app_update_open_release", ["url": appUpdateInfo.releaseUrl])
+    }
+
     public func saveAuthSettings() {
         savePrefPatch([
             "cookies_browser": cookiesBrowser,
             "cookies_file": cookiesFile,
             "ytdlp_token": ytdlpToken,
-            "auto_update_enabled": autoUpdateEnabled
+            "auto_update_enabled": autoUpdateEnabled,
+            "auto_check_app_updates": autoCheckAppUpdates
         ])
     }
 
@@ -592,6 +635,12 @@ public final class AppStore {
             demucsAvailable = msg["demucs_available"] as? Bool ?? true
             applyDevicePayload(msg)
             applyHistoryPayload(msg)
+            if let v = msg["app_version"] as? String, !v.isEmpty {
+                appUpdateInfo.currentVersion = v
+                if appUpdateInfo.summary.hasPrefix("v") {
+                    appUpdateInfo.summary = "v\(v)"
+                }
+            }
             if let prefs = msg["prefs"] as? [String: Any] {
                 applyPrefs(prefs)
             }
@@ -599,6 +648,9 @@ public final class AppStore {
                 send("update_check", ["auto_install": true, "force": false])
             } else {
                 send("update_check", ["auto_install": false, "force": false])
+            }
+            if autoCheckAppUpdates {
+                send("app_update_check", ["force": false, "allow_prompt": true])
             }
 
         case "devices":
@@ -783,6 +835,24 @@ public final class AppStore {
                 )
             }
 
+        case "app_update_status":
+            if let st = msg["status"] as? [String: Any] {
+                applyAppUpdateStatus(st)
+            }
+
+        case "app_update_ready_to_restart":
+            if let st = msg["status"] as? [String: Any] {
+                applyAppUpdateStatus(st)
+            }
+            appUpdateInfo.state = "restarting"
+            appUpdateInfo.progress = 100
+            showAppUpdatePrompt = true
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                self.shutdown()
+                NSApp.terminate(nil)
+            }
+
         case "error_advice":
             jobBusy = false
             let context = msg["context"] as? String ?? "Error"
@@ -902,6 +972,34 @@ public final class AppStore {
         cookiesFile = prefs["cookies_file"] as? String ?? ""
         ytdlpToken = prefs["ytdlp_token"] as? String ?? ""
         autoUpdateEnabled = prefs["auto_update_enabled"] as? Bool ?? true
+        autoCheckAppUpdates = prefs["auto_check_app_updates"] as? Bool ?? true
+    }
+
+    private func applyAppUpdateStatus(_ st: [String: Any]) {
+        let info = AppUpdateInfo(
+            state: st["state"] as? String ?? "idle",
+            currentVersion: st["current_version"] as? String ?? appUpdateInfo.currentVersion,
+            latestVersion: st["latest_version"] as? String ?? "",
+            releaseTag: st["release_tag"] as? String ?? "",
+            releaseName: st["release_name"] as? String ?? "",
+            releaseNotes: st["release_notes"] as? String ?? "",
+            releaseUrl: st["release_url"] as? String ?? appUpdateInfo.releaseUrl,
+            assetName: st["asset_name"] as? String ?? "",
+            assetSize: st["asset_size"] as? Int ?? 0,
+            installMode: st["install_mode"] as? String ?? "macos_app",
+            canAutoInstall: st["can_auto_install"] as? Bool ?? false,
+            shouldPrompt: st["should_prompt"] as? Bool ?? false,
+            progress: st["progress"] as? Double ?? 0,
+            downloadedBytes: st["downloaded_bytes"] as? Int ?? 0,
+            totalBytes: st["total_bytes"] as? Int ?? 0,
+            summary: st["summary"] as? String ?? "",
+            details: st["details"] as? String ?? "",
+            error: st["error"] as? String ?? ""
+        )
+        appUpdateInfo = info
+        if info.shouldPrompt, !info.latestVersion.isEmpty, info.latestVersion != dismissedPromptVersion {
+            showAppUpdatePrompt = true
+        }
     }
 
     private func parsePoints(tRaw: Any?, midiRaw: Any?) -> [PitchSample] {

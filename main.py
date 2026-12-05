@@ -93,65 +93,19 @@ def main() -> int:
         setup_logging()
         _configure_windows_shell()
 
-        force_pyqt = "--pyqt" in sys.argv or os.environ.get("ANM2_USE_PYQT") == "1"
-        want_webui = (sys.platform == "win32" and not force_pyqt) or "--webui" in sys.argv
-        if want_webui:
-            try:
-                from anm2.bridge.web_host import launch_windows_webui
+        from anm2.bridge.web_host import launch_windows_webui
 
-                if launch_windows_webui():
-                    return 0
-            except Exception as e:
-                logging.getLogger(__name__).warning(
-                    "WebUI launch failed (%s); checking PyQt6 fallback", e, exc_info=True
-                )
+        if launch_windows_webui():
+            return 0
 
-        try:
-            from PyQt6.QtCore import Qt
-            from PyQt6.QtGui import QIcon
-            from PyQt6.QtWidgets import QApplication
-
-            from anm2.ui.macos_glass import apply_macos_glass, prepare_translucent_window
-            from anm2.ui.main_window import MonitorWindow
-            from anm2.ui.theme import apply_theme
-        except ImportError as exc:
-            msg = (
-                "No compatible desktop UI runtime (Edge WebView2, Microsoft Edge/Chrome, or PyQt6) "
-                f"was found: {exc}"
-            )
-            logging.getLogger(__name__).error(msg)
-            if sys.platform == "win32":
-                _show_windows_crash_dialog(msg)
-            return 1
-
-        QApplication.setHighDpiScaleFactorRoundingPolicy(
-            Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+        msg = (
+            "No compatible desktop WebView runtime (Edge WebView2, Microsoft Edge, "
+            "Google Chrome, or Safari fallback) could be launched."
         )
-
-        qt_argv = list(sys.argv)
-        if sys.platform == "darwin" and "-ApplePersistenceIgnoreState" not in qt_argv:
-            qt_argv.extend(["-ApplePersistenceIgnoreState", "YES"])
-
-        app = QApplication(qt_argv)
-        app.setApplicationName("Audio Note Monitor")
-        app.setOrganizationName("AudioNoteMonitor")
-
-        for ico_rel in ("windows/AppIcon.ico", "AppIcon.ico"):
-            ico_path = PROJECT_ROOT / ico_rel
-            if ico_path.is_file():
-                app.setWindowIcon(QIcon(str(ico_path)))
-                break
-
-        apply_theme(app, dark=True)
-
-        win = MonitorWindow()
-        prepare_translucent_window(win)
-        win.show()
-
-        glass_mode = apply_macos_glass(win, dark=True)
-        logging.getLogger(__name__).info("Window shown (glass_mode=%s, dark=True)", glass_mode)
-
-        return app.exec()
+        logging.getLogger(__name__).error(msg)
+        if sys.platform == "win32":
+            _show_windows_crash_dialog(msg)
+        return 1
     except Exception as exc:
         _show_windows_crash_dialog(exc)
         return 1
