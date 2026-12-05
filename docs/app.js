@@ -14,22 +14,22 @@
   if (plat.includes("win") || ua.includes("windows")) {
     if (primaryBtn) {
       primaryBtn.href = WIN_SETUP_URL;
-      primaryBtn.textContent = "Download for Windows (Setup.exe · 449 MB)";
+      primaryBtn.textContent = "Download for Windows (449 MB)";
     }
     if (hint) {
-      hint.textContent = "Detected Windows — highlighted the offline self-contained Setup installer.";
+      hint.textContent = "Detected Windows — recommended installer highlighted below.";
     }
     cardWin?.classList.add("recommended");
   } else if (plat.includes("mac") || ua.includes("macintosh")) {
     if (primaryBtn) {
       primaryBtn.href = MAC_URL;
-      primaryBtn.textContent = "Download for macOS (.dmg · 488 MB)";
+      primaryBtn.textContent = "Download for macOS (488 MB)";
     }
     if (hint) {
-      hint.textContent = "Detected macOS — highlighted the self-contained Apple Silicon Liquid Glass .dmg.";
+      hint.textContent = "Detected macOS — Apple Silicon installer highlighted below.";
     }
     cardMac?.classList.add("recommended");
   } else if (hint) {
-    hint.textContent = "Select macOS (.dmg) or Windows 10/11 (Setup.exe / Portable .zip) below.";
+    hint.textContent = "Choose macOS or Windows below.";
   }
 })();

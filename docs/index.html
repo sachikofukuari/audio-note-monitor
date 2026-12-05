@@ -4,8 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="dark" />
-  <title>Audio Note Monitor — Real-Time Pitch Monitor &amp; Song Studio</title>
-  <meta name="description" content="Real-time vocal &amp; system audio pitch monitor and Song Studio with Liquid Glass UI for macOS and Windows." />
+  <title>Audio Note Monitor — Pitch Monitor &amp; Song Studio</title>
+  <meta name="description" content="Real-time microphone and system audio pitch monitor with song vocal isolation for macOS and Windows." />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -33,35 +33,35 @@
   <main id="top" class="page-wrap">
     <section class="hero">
       <div class="hero-banner-frame">
-        <img src="assets/banner.png" alt="Audio Note Monitor Liquid Glass Banner" width="1376" height="768" />
+        <img src="assets/banner.png" alt="Audio Note Monitor" width="1376" height="768" />
       </div>
       <div class="hero-copy">
-        <p class="eyebrow">v1.0.0 · macOS 26+ &amp; Windows 10/11</p>
+        <p class="eyebrow">v1.0.0 · macOS &amp; Windows</p>
         <h1>Audio Note Monitor</h1>
         <p class="lead">
-          120 Hz real-time vocal &amp; system-audio pitch tracking paired with Demucs vocal separation and CREPE analysis — crafted in an obsidian &amp; pastel-rose Liquid Glass studio interface.
+          Track pitch in real time from your microphone or system audio, or load songs to isolate vocals and follow every note.
         </p>
         <div class="hero-actions">
           <a id="primaryDownloadBtn" class="btn btn-primary" href="#downloads">Download v1.0.0</a>
-          <a class="btn btn-glass" href="https://github.com/sachikofukuari/audio-note-monitor/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Release Notes &amp; Checksums</a>
+          <a class="btn btn-glass" href="https://github.com/sachikofukuari/audio-note-monitor/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Release Notes</a>
         </div>
-        <p id="detectedOsHint" class="os-hint">Choose your operating system below.</p>
+        <p id="detectedOsHint" class="os-hint">Choose macOS or Windows below.</p>
       </div>
     </section>
 
     <section id="downloads" class="section">
       <div class="section-head">
-        <h2>Download for Your OS</h2>
-        <p>Official GitHub Release assets (<a href="https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.0.0/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">SHA256SUMS.txt</a>)</p>
+        <h2>Downloads</h2>
+        <p>All-in-one installers with no extra setup (<a href="https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.0.0/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">SHA256SUMS.txt</a>)</p>
       </div>
 
       <div class="card-grid download-grid">
         <article class="card" id="cardMac">
           <header>
-            <span class="pill">Apple Silicon · macOS 26+</span>
-            <h3>macOS Self-Contained (.dmg)</h3>
+            <span class="pill">macOS · Apple Silicon</span>
+            <h3>macOS (.dmg)</h3>
           </header>
-          <p>100% offline native SwiftUI <code>.glassEffect()</code> ARM64 app bundling relocatable Python 3.12, Metal/MPS CREPE, Demucs, Core Audio tap, FFmpeg, and Deno — drag to Applications and run.</p>
+          <p>Everything bundled inside the app. Open the disk image and drag Audio Note Monitor into Applications.</p>
           <footer>
             <a class="btn btn-primary" href="https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.0.0/Audio-Note-Monitor-macOS.dmg">Download .dmg (488 MB)</a>
             <span class="meta"><code>Audio-Note-Monitor-macOS.dmg</code></span>
@@ -70,10 +70,10 @@
 
         <article class="card" id="cardWinSetup">
           <header>
-            <span class="pill pill-accent">Recommended · Windows 10 / 11</span>
-            <h3>Windows Self-Contained Setup</h3>
+            <span class="pill pill-accent">Windows 10 / 11</span>
+            <h3>Windows Installer</h3>
           </header>
-          <p>Single-file offline installer bundling PSF-signed Python 3.12, MSVC runtime DLLs, Edge WebView2 Liquid Glass UI, CREPE, Demucs, FFmpeg, and Deno — zero extra installs.</p>
+          <p>Standard installer with Desktop and Start Menu shortcuts. No separate dependencies required.</p>
           <footer>
             <a class="btn btn-primary" href="https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.0.0/Audio-Note-Monitor-Windows-Setup.exe">Download Setup.exe (449 MB)</a>
             <span class="meta"><code>Audio-Note-Monitor-Windows-Setup.exe</code></span>
@@ -82,10 +82,10 @@
 
         <article class="card" id="cardWinZip">
           <header>
-            <span class="pill">No-Install · Windows 10 / 11</span>
-            <h3>Windows Portable ZIP</h3>
+            <span class="pill">Windows · Portable</span>
+            <h3>Windows Portable (.zip)</h3>
           </header>
-          <p>Extract anywhere on your PC and launch <code>Audio Note Monitor.exe</code> directly without modifying Windows installation directories.</p>
+          <p>Extract anywhere and run <code>Audio Note Monitor.exe</code> directly without installing.</p>
           <footer>
             <a class="btn btn-glass" href="https://github.com/sachikofukuari/audio-note-monitor/releases/download/v1.0.0/Audio-Note-Monitor-Windows-Portable.zip">Download Portable .zip (457 MB)</a>
             <span class="meta"><code>Audio-Note-Monitor-Windows-Portable.zip</code></span>
@@ -96,26 +96,26 @@
 
     <section id="showcase" class="section">
       <div class="section-head">
-        <h2>Inside the Studio</h2>
-        <p>Consistent 120 FPS workflow across Live Monitor and Song Studio</p>
+        <h2>Screenshots</h2>
+        <p>Live pitch tracking and offline song analysis in one app</p>
       </div>
 
       <div class="card-grid media-grid">
         <article class="card">
           <img src="assets/screenshot-live.png" alt="Audio Note Monitor Live Pitch Monitor showing real-time contour and spectrum" width="2560" height="1680" loading="lazy" />
           <h3>Live Pitch Monitor</h3>
-          <p>Continuous centered-needle piano roll across all 12 chromatic notes, gentle wheel zoom, live cents accuracy, and collapsible 96-bin FFT spectrum overlay.</p>
+          <p>Follow notes in real time on a chromatic timeline with zoom, playback scrubbing, and an optional spectrum view.</p>
           <footer>
-            <a class="btn btn-glass" href="#downloads">Get Started</a>
+            <a class="btn btn-glass" href="#downloads">Download</a>
           </footer>
         </article>
 
         <article class="card">
           <img src="assets/screenshot-studio.png" alt="Audio Note Monitor Song Studio showing vocal separation and saved song library" width="2560" height="1680" loading="lazy" />
-          <h3>Song Studio &amp; Saved Library</h3>
-          <p>Analyze local audio or media URLs, separate stems with Meta Demucs, track vocals with CREPE, re-track sensitivity non-destructively, and reopen cached sessions instantly.</p>
+          <h3>Song Studio</h3>
+          <p>Open local audio files or media links, separate vocals from the mix, re-track sensitivity anytime, and keep a local library of analyzed songs.</p>
           <footer>
-            <a class="btn btn-glass" href="https://github.com/sachikofukuari/audio-note-monitor#features" target="_blank" rel="noopener noreferrer">View Architecture</a>
+            <a class="btn btn-glass" href="https://github.com/sachikofukuari/audio-note-monitor" target="_blank" rel="noopener noreferrer">View on GitHub</a>
           </footer>
         </article>
       </div>
@@ -123,24 +123,24 @@
 
     <section id="features" class="section">
       <div class="section-head">
-        <h2>Engineered for Musicians &amp; Privacy</h2>
-        <p>Verified with automated security &amp; memory-leak regression checks</p>
+        <h2>What It Does</h2>
+        <p>Simple tools for practicing, transcribing, and checking pitch</p>
       </div>
 
       <div class="card-grid feature-grid">
         <article class="card">
-          <h3>Zero-Cable System Audio</h3>
-          <p>Captures desktop playback directly via macOS Core Audio Process Tap or Windows WASAPI Loopback (<code>PyAudioWPatch</code>) with automatic Bluetooth HFP avoidance.</p>
+          <h3>System Audio &amp; Mic</h3>
+          <p>Listen to your microphone or directly capture what your computer is playing without setting up virtual audio cables.</p>
         </article>
 
         <article class="card">
-          <h3>Local-Only Loopback Auth</h3>
-          <p>Runs 100% locally. WebUI loopback RPC enforces per-session <code>HttpOnly; SameSite=Strict</code> cookies, <code>X-ANM2-Token</code> headers, strict CSP, and DNS-rebinding protection.</p>
+          <h3>Vocal Isolation</h3>
+          <p>Separate vocals from full mixes in Song Studio so you can hear and inspect the vocal melody clearly.</p>
         </article>
 
         <article class="card">
-          <h3>Bounded Memory &amp; Safe Storage</h3>
-          <p>Pre-allocated ring buffers, bounded pitch curves, clean pipe/SSE teardown, <code>0600</code> POSIX preference storage, and strict path checks protect user audio libraries.</p>
+          <h3>Runs Offline</h3>
+          <p>Everything installs locally and runs on your machine with no sign-in or cloud processing.</p>
         </article>
       </div>
     </section>
