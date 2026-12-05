@@ -5,7 +5,7 @@
 <h1 align="center">Audio Note Monitor</h1>
 
 <p align="center">
-  <strong>Real-time Vocal & System Audio Pitch Monitor + AI Song Studio</strong><br />
+  <strong>Real-time Vocal & System Audio Pitch Monitor + Song Studio</strong><br />
   Obsidian & Pastel-Rose Liquid Glass UI for macOS & Windows
 </p>
 
@@ -62,7 +62,7 @@
 
 - **Real-Time Live Pitch Monitor:** Track microphone input or live desktop audio (`Core Audio` process tap on macOS 14.2+, `WASAPI Loopback` via `PyAudioWPatch` on Windows) with **zero virtual audio cables**.
 - **120 Hz Smooth Piano-Roll Canvas:** Full 12-note chromatic Y-axis labels, centered-needle follow mode, gentle mouse-wheel zoom, instant click-to-scrub playback, and a toggleable 96-bin logarithmic FFT spectrum HUD.
-- **Song Studio (AI Vocal Separation + Offline Pitch Tracking):** Load local audio files (`.wav`, `.mp3`, `.m4a`, `.flac`, `.ogg`, `.opus`) or `http(s)` media URLs (`yt-dlp` + bundled `Deno` EJS), strip instrumentals with **Meta Demucs (`htdemucs`)**, and extract studio-grade vocal pitch contours with **CREPE (`torchcrepe`)** + instant non-destructive **Re-Track**.
+- **Song Studio (Vocal Separation + Offline Pitch Tracking):** Load local audio files (`.wav`, `.mp3`, `.m4a`, `.flac`, `.ogg`, `.opus`) or `http(s)` media URLs (`yt-dlp` + bundled `Deno` EJS), strip instrumentals with **Meta Demucs (`htdemucs`)**, and extract studio-grade vocal pitch contours with **CREPE (`torchcrepe`)** + instant non-destructive **Re-Track**.
 - **Cross-Platform Liquid Glass UI:**
   - **macOS 26+:** Pure SwiftUI `.glassEffect()` + `GlassEffectContainer` rendered at native Apple Silicon speed over an isolated headless NDJSON bridge (`macos-swift/` + `anm2/bridge/server.py`).
   - **Windows 10/11:** SVG `<feDisplacementMap>` chromatic aberration glass refraction hosted inside native Edge WebView2 (`pywebview`), with automatic fallback to Edge/Chrome `--app` mode and Win11 DWM Acrylic/dark titlebar integration (`anm2/bridge/web_host.py` + `anm2/webui/`).
