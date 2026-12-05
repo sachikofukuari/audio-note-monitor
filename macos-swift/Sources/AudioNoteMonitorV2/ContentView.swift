@@ -63,6 +63,7 @@ struct ContentView: View {
                     Picker("Mode", selection: Binding(
                         get: { store.mode },
                         set: { next in
+                            store.dismissTextFocus()
                             withAnimation(.smooth(duration: 0.36)) {
                                 store.mode = next
                             }

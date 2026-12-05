@@ -56,6 +56,8 @@
     jobBusy: false,
     jobPercent: 0,
     jobMessage: "",
+    activeJobToken: null,
+    jobTokenCounter: 0,
 
     history: [],
     historyFilter: "",
@@ -64,14 +66,14 @@
     updateInfo: { state: "checking", summary: "Checking tools…", details: "" },
     appUpdate: {
       state: "idle",
-      current_version: "1.1.0",
+      current_version: "1.1.1",
       latest_version: "",
       release_notes: "",
       release_url: "https://github.com/sachikofukuari/audio-note-monitor/releases",
       can_auto_install: true,
       should_prompt: false,
       progress: 0,
-      summary: "v1.1.0",
+      summary: "v1.1.1",
       details: "",
       error: "",
     },
@@ -267,8 +269,10 @@
     $("downloadTrackBtn").classList.toggle("hidden", state.jobBusy);
     $("cancelJobBtn").classList.toggle("hidden", !state.jobBusy);
     const showProg = state.jobBusy || (state.jobPercent > 0 && state.jobPercent < 100);
+    const pctClamped = Math.max(0, Math.min(100, Number(state.jobPercent || 0)));
     $("jobProgressRow").classList.toggle("hidden", !showProg);
-    $("jobProgressFill").style.width = `${state.jobPercent}%`;
+    $("jobProgressFill").style.width = `${pctClamped}%`;
+    $("jobProgressPct").textContent = `${Math.round(pctClamped)}%`;
     $("jobMessageText").textContent = state.jobMessage;
 
     $("btWarningPill").classList.toggle("hidden", !(state.mode === "live" && state.btWarning));
@@ -840,7 +844,22 @@
   $("gateSlider").oninput = (e) => { state.sensitivity = Math.round(Number(e.target.value)); $("gateVal").textContent = String(state.sensitivity); syncSliders(); sendCmd("live_config", { sensitivity: state.sensitivity }); };
   $("hpSlider").oninput = (e) => { state.highpassHz = Math.round(Number(e.target.value) / 5) * 5; $("hpVal").textContent = `${state.highpassHz} Hz`; syncSliders(); sendCmd("live_config", { highpass_hz: state.highpassHz }); };
 
-  $("studioVocalBtn").onclick = () => { state.useAcapella = !state.useAcapella; sendCmd("offline_set_source", { use_acapella: state.useAcapella }); updateChrome(); };
+  function nextJobToken() {
+    state.jobTokenCounter += 1;
+    return `j${state.jobTokenCounter}`;
+  }
+
+  $("studioVocalBtn").onclick = () => {
+    state.useAcapella = !state.useAcapella;
+    if (!state.useAcapella) {
+      const token = nextJobToken();
+      state.activeJobToken = token;
+      sendCmd("offline_set_source", { use_acapella: state.useAcapella, client_job_id: token });
+    } else {
+      sendCmd("offline_set_source", { use_acapella: state.useAcapella });
+    }
+    updateChrome();
+  };
   $("studioPlayBtn").onclick = () => {
     if (state.offlinePlaying) sendCmd("offline_pause");
     else if (state.offlineSession) sendCmd("offline_play", { t: state.offlinePlayhead, volume: state.outputVolume / 100.0, output_device_id: state.selectedOutputKey });
@@ -860,8 +879,11 @@
   function startDownloadUrl() {
     const url = $("urlInput").value.trim();
     if (!url) return;
+    $("urlInput").blur();
+    const token = nextJobToken();
+    state.activeJobToken = token;
     state.jobBusy = true; state.jobPercent = 2; state.jobMessage = "Starting Song Studio…"; updateChrome();
-    sendCmd("offline_run_url", { url, start_text: $("clipStartInput").value, end_text: $("clipEndInput").value, sensitivity: Number($("crepeSlider").value), skip_separate: false });
+    sendCmd("offline_run_url", { url, start_text: $("clipStartInput").value, end_text: $("clipEndInput").value, sensitivity: Number($("crepeSlider").value), skip_separate: false, client_job_id: token });
   }
   $("crepeSlider").oninput = (e) => { $("crepePct").textContent = `${Math.round(Number(e.target.value))}%`; syncSliders(); };
   $("downloadTrackBtn").onclick = startDownloadUrl;
@@ -871,15 +893,27 @@
     const res = await apiPost("/api/pick_file", { kind: "audio" }).then((r) => r.json());
     if (res.path) {
       $("urlInput").value = res.path;
+      $("urlInput").blur();
+      const token = nextJobToken();
+      state.activeJobToken = token;
       state.jobBusy = true; state.jobPercent = 5; state.jobMessage = "Loading file…"; updateChrome();
-      sendCmd("offline_run_file", { path: res.path, start_text: $("clipStartInput").value, end_text: $("clipEndInput").value, sensitivity: Number($("crepeSlider").value), skip_separate: false });
+      sendCmd("offline_run_file", { path: res.path, start_text: $("clipStartInput").value, end_text: $("clipEndInput").value, sensitivity: Number($("crepeSlider").value), skip_separate: false, client_job_id: token });
     }
   };
   $("retrackBtn").onclick = () => {
+    const token = nextJobToken();
+    state.activeJobToken = token;
     state.jobBusy = true; state.jobPercent = 4; state.jobMessage = "Re-tracking CREPE…"; updateChrome();
-    sendCmd("offline_retrack", { sensitivity: Number($("crepeSlider").value) });
+    sendCmd("offline_retrack", { sensitivity: Number($("crepeSlider").value), client_job_id: token });
   };
-  $("cancelJobBtn").onclick = () => sendCmd("offline_cancel");
+  $("cancelJobBtn").onclick = () => {
+    state.activeJobToken = null;
+    state.jobBusy = false;
+    state.jobPercent = 0;
+    state.jobMessage = "Cancelled";
+    updateChrome();
+    sendCmd("offline_cancel");
+  };
   $("historyFilterInput").oninput = (e) => { state.historyFilter = e.target.value; renderHistory(); };
   $("importV1Btn").onclick = () => sendCmd("history_import_v1");
   $("clearLibraryBtn").onclick = () => { state.activeHistoryId = ""; sendCmd("history_clear"); };
@@ -895,7 +929,7 @@
     const busy = ["downloading", "verifying", "installing", "restarting"].includes(st);
     const pct = Math.max(0, Math.min(100, Number(u.progress || 0)));
 
-    $("appUpdateSummary").textContent = u.summary || `v${u.current_version || "1.1.0"}`;
+    $("appUpdateSummary").textContent = u.summary || `v${u.current_version || "1.1.1"}`;
     $("appUpdateDetails").textContent = u.error || u.details || "";
     $("checkAppUpdatesBtn").disabled = busy || st === "checking";
     $("installAppUpdateBtn").classList.toggle("hidden", st !== "update_available" || !u.can_auto_install);
@@ -906,7 +940,7 @@
     $("appUpdateModalTitle").textContent = u.latest_version
       ? `Audio Note Monitor v${u.latest_version} Available`
       : "Software Update";
-    $("appUpdateModalSubtitle").textContent = `Installed: v${u.current_version || "1.1.0"} → Latest: v${latest}`;
+    $("appUpdateModalSubtitle").textContent = `Installed: v${u.current_version || "1.1.1"} → Latest: v${latest}`;
 
     const hasNotes = Boolean((u.release_notes || "").trim());
     $("appUpdateNotes").textContent = u.release_notes || "";
@@ -982,7 +1016,20 @@
   $("revealFolderBtn").onclick = () => apiPost("/api/reveal_app_support");
   $("closeErrorBtn").onclick = () => $("errorModal").classList.add("hidden");
 
+  document.addEventListener("pointerdown", (e) => {
+    const active = document.activeElement;
+    if (active && ["INPUT", "TEXTAREA", "SELECT"].includes(active.tagName)) {
+      if (!(e.target instanceof Element) || !e.target.closest("input, textarea, select")) {
+        active.blur();
+      }
+    }
+  });
+
   window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName || "")) {
+      document.activeElement.blur();
+      return;
+    }
     if (e.code === "Space" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName || "")) {
       e.preventDefault();
       if (state.mode === "live") $("livePlayBtn").click();
@@ -1072,15 +1119,24 @@
           updateChrome();
           break;
         case "job_progress":
+          if (msg.client_job_id) {
+            if (msg.client_job_id !== state.activeJobToken) break;
+          } else if (!state.jobBusy) {
+            break;
+          }
           state.jobBusy = true;
-          state.jobPercent = msg.percent || 0;
+          state.jobPercent = Math.max(0, Math.min(100, Number(msg.percent || 0)));
           state.jobMessage = msg.message || "";
           updateChrome();
           break;
         case "job_cancelled":
+          if (msg.client_job_id && state.activeJobToken && msg.client_job_id !== state.activeJobToken) break;
+          state.activeJobToken = null;
           state.jobBusy = false; state.jobPercent = 0; state.jobMessage = "Cancelled"; updateChrome();
           break;
         case "offline_loaded": {
+          if (msg.client_job_id && msg.client_job_id !== state.activeJobToken) break;
+          state.activeJobToken = null;
           state.jobBusy = false; state.jobPercent = 100;
           const s = msg.session;
           const pts = (s.t || []).map((tv, i) => [tv, (s.midi || [])[i] ?? null]);
@@ -1174,7 +1230,9 @@
           $("appUpdateModal").classList.remove("hidden");
           break;
         case "error_advice":
+          state.activeJobToken = null;
           state.jobBusy = false;
+          state.jobPercent = 0;
           $("errorTitle").textContent = msg.advice?.title || msg.context || "Error";
           $("errorBody").textContent = [msg.advice?.summary || msg.raw || "", ...(msg.advice?.steps || []).map((s) => `• ${s}`)].join("\n");
           $("errorModal").classList.remove("hidden");

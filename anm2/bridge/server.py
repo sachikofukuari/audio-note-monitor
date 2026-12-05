@@ -52,6 +52,7 @@ from anm2.core.library import (
 from anm2.core.logging_setup import setup_logging
 from anm2.core.paths import ensure_dirs, ensure_runtime_path, resolve_ca_bundle
 from anm2.core.pipeline import (
+    JobCancelEvent,
     JobCancelled,
     OfflineJobResult,
     _write_pitch_sidecar,
@@ -319,7 +320,9 @@ class BridgeServer:
 
         self._job_lock = threading.Lock()
         self._job_thread: threading.Thread | None = None
-        self._cancel_event = threading.Event()
+        self._active_job_id: int = 0
+        self._active_job_cancel: JobCancelEvent | None = None
+        self._active_client_job_id: str | None = None
         self._job: OfflineJobResult | None = None
         self._audio_full: np.ndarray | None = None
         self._audio_aca: np.ndarray | None = None
@@ -594,47 +597,164 @@ class BridgeServer:
             "storage_label": format_bytes(b),
         }
 
-    def _run_offline_worker(self, req_id: str | None, fn) -> None:
+    def _make_job_progress_cb(
+        self,
+        job_id: int,
+        client_job_id: str | None,
+        cancel_ev: JobCancelEvent,
+    ):
+        last_ts = [0.0]
+        last_pct = [-1.0]
+        last_stage = [""]
+
+        def progress(payload_or_stage, pct_arg: float | None = None, text_arg: str | None = None) -> None:
+            if cancel_ev.is_set() or self._active_job_id != job_id:
+                return
+            if isinstance(payload_or_stage, dict):
+                stage = str(payload_or_stage.get("stage") or "working")
+                pct = float(payload_or_stage.get("percent", 0.0))
+                text = str(payload_or_stage.get("message") or "")
+                eta_s = payload_or_stage.get("eta_s")
+            else:
+                stage = str(payload_or_stage or "working")
+                pct = float(pct_arg if pct_arg is not None else 0.0)
+                text = str(text_arg or "")
+                eta_s = None
+
+            pct = max(0.0, min(100.0, pct))
+            now = time.monotonic()
+            if (
+                stage == last_stage[0]
+                and pct < 100.0
+                and abs(pct - last_pct[0]) < 0.5
+                and (now - last_ts[0]) < 0.08
+            ):
+                return
+            last_ts[0] = now
+            last_pct[0] = pct
+            last_stage[0] = stage
+
+            if eta_s is not None:
+                try:
+                    eta_val = float(eta_s)
+                    if np.isfinite(eta_val) and eta_val >= 1.0 and "ETA" not in text:
+                        mins, secs = divmod(int(round(eta_val)), 60)
+                        eta_txt = f"{mins}m {secs:02d}s" if mins > 0 else f"{secs}s"
+                        text = f"{text} · ETA {eta_txt}" if text else f"ETA {eta_txt}"
+                except Exception:
+                    pass
+
+            ev: dict[str, Any] = {
+                "event": "job_progress",
+                "job_id": job_id,
+                "stage": stage,
+                "percent": round(pct, 1),
+                "message": text,
+            }
+            if client_job_id:
+                ev["client_job_id"] = client_job_id
+            self.emit(ev)
+
+        return progress
+
+    def _run_offline_worker(
+        self,
+        req_id: str | None,
+        fn_factory,
+        *,
+        client_job_id: str | None = None,
+    ) -> None:
         with self._job_lock:
-            if self._job_thread is not None and self._job_thread.is_alive():
+            if (
+                self._active_job_cancel is not None
+                and not self._active_job_cancel.is_set()
+                and self._job_thread is not None
+                and self._job_thread.is_alive()
+            ):
                 self._emit_reply(
                     req_id,
                     "job_rejected",
                     message="Another Song Studio job is already running.",
                 )
                 return
-            self._cancel_event.clear()
+            prev_thread = (
+                self._job_thread
+                if (self._job_thread is not None and self._job_thread.is_alive())
+                else None
+            )
+            self._active_job_id += 1
+            my_job_id = self._active_job_id
+            my_cancel = JobCancelEvent()
+            self._active_job_cancel = my_cancel
+            self._active_client_job_id = client_job_id
+            progress_cb = self._make_job_progress_cb(my_job_id, client_job_id, my_cancel)
 
             def runner() -> None:
                 try:
-                    result = fn()
+                    # Wait briefly if a just-cancelled worker is still winding down to avoid concurrent MPS use
+                    while prev_thread is not None and prev_thread.is_alive():
+                        if my_cancel.is_set() or self._active_job_id != my_job_id:
+                            raise JobCancelled("Cancelled by user")
+                        prev_thread.join(timeout=0.05)
+
+                    result = fn_factory(progress_cb, my_cancel)
                     if result is None:
+                        with self._job_lock:
+                            if self._active_job_id == my_job_id:
+                                self._active_job_cancel = None
+                                self._active_client_job_id = None
                         return
-                    self._job = result
-                    self._audio_full = (
-                        np.asarray(result.audio_full, dtype=np.float32).reshape(-1)
-                        if result.audio_full is not None
-                        else None
-                    )
-                    self._audio_aca = (
-                        np.asarray(result.audio_acapella, dtype=np.float32).reshape(-1)
-                        if result.audio_acapella is not None
-                        else None
-                    )
-                    self._sr_full = int(result.sample_rate or 44100)
-                    self._sr_aca = int(result.sample_rate or 44100)
+
+                    with self._job_lock:
+                        if my_cancel.is_set() or self._active_job_id != my_job_id:
+                            return
+                        self._job = result
+                        self._audio_full = (
+                            np.asarray(result.audio_full, dtype=np.float32).reshape(-1)
+                            if result.audio_full is not None
+                            else None
+                        )
+                        self._audio_aca = (
+                            np.asarray(result.audio_acapella, dtype=np.float32).reshape(-1)
+                            if result.audio_acapella is not None
+                            else None
+                        )
+                        self._sr_full = int(result.sample_rate or 44100)
+                        self._sr_aca = int(result.sample_rate or 44100)
+                        self._active_job_cancel = None
+                        self._active_client_job_id = None
+
                     payload = self._build_offline_payload(
                         result,
                         from_history=False,
                         crepe_sens=self._crepe_sens,
                     )
-                    self._emit_reply(req_id, "offline_loaded", session=payload)
+                    reply_extra: dict[str, Any] = {"session": payload}
+                    if client_job_id:
+                        reply_extra["client_job_id"] = client_job_id
+                    self._emit_reply(req_id, "offline_loaded", **reply_extra)
                     self.emit({"event": "history_updated", **self._history_snapshot()})
                 except JobCancelled:
-                    self._emit_reply(req_id, "job_cancelled")
+                    with self._job_lock:
+                        still_owner = self._active_job_id == my_job_id
+                        if still_owner:
+                            self._active_job_cancel = None
+                            self._active_client_job_id = None
+                            self._active_job_id += 1
+                    if still_owner:
+                        reply_extra = {"job_id": my_job_id}
+                        if client_job_id:
+                            reply_extra["client_job_id"] = client_job_id
+                        self._emit_reply(req_id, "job_cancelled", **reply_extra)
                 except Exception as e:
-                    logger.exception("Offline job failed")
-                    self._emit_error(req_id, "Song Studio", e)
+                    with self._job_lock:
+                        cancelled = my_cancel.is_set() or self._active_job_id != my_job_id
+                        if not cancelled:
+                            self._active_job_cancel = None
+                            self._active_client_job_id = None
+                    if not cancelled:
+                        logger.exception("Offline job failed")
+                        self._emit_error(req_id, "Song Studio", e)
 
             th = threading.Thread(target=runner, name="bridge-offline-job", daemon=True)
             self._job_thread = th
@@ -831,32 +951,23 @@ class BridgeServer:
             self._crepe_sens = sens_pct
             skip_sep = bool(msg.get("skip_separate", False))
             force_dl = bool(msg.get("force_redownload", False))
+            client_job_id = str(msg.get("client_job_id") or "") or None
             self.offline_player.stop()
             self.live_player.stop()
 
-            def progress(stage: str, pct: float, text: str) -> None:
-                self.emit(
-                    {
-                        "event": "job_progress",
-                        "stage": stage,
-                        "percent": round(float(pct), 1),
-                        "message": text,
-                    }
-                )
-
-            def task() -> OfflineJobResult:
+            def task(progress_cb, cancel_ev: JobCancelEvent) -> OfflineJobResult:
                 return run_offline_job(
                     url,
-                    progress=progress,
+                    progress=progress_cb,
                     skip_separate=skip_sep,
                     start_s=start_s,
                     end_s=end_s,
-                    cancel=self._cancel_event,
+                    cancel=cancel_ev,
                     force_redownload=force_dl,
                     sensitivity=max(0.0, min(1.0, sens_pct / 100.0)),
                 )
 
-            self._run_offline_worker(req_id, task)
+            self._run_offline_worker(req_id, task, client_job_id=client_job_id)
             return
 
         if cmd == "offline_run_file":
@@ -873,31 +984,22 @@ class BridgeServer:
             sens_pct = float(msg.get("sensitivity", self._crepe_sens))
             self._crepe_sens = sens_pct
             skip_sep = bool(msg.get("skip_separate", False))
+            client_job_id = str(msg.get("client_job_id") or "") or None
             self.offline_player.stop()
             self.live_player.stop()
 
-            def progress(stage: str, pct: float, text: str) -> None:
-                self.emit(
-                    {
-                        "event": "job_progress",
-                        "stage": stage,
-                        "percent": round(float(pct), 1),
-                        "message": text,
-                    }
-                )
-
-            def task() -> OfflineJobResult:
+            def task(progress_cb, cancel_ev: JobCancelEvent) -> OfflineJobResult:
                 return run_local_file_job(
                     file_path,
-                    progress=progress,
+                    progress=progress_cb,
                     skip_separate=skip_sep,
                     start_s=start_s,
                     end_s=end_s,
-                    cancel=self._cancel_event,
+                    cancel=cancel_ev,
                     sensitivity=max(0.0, min(1.0, sens_pct / 100.0)),
                 )
 
-            self._run_offline_worker(req_id, task)
+            self._run_offline_worker(req_id, task, client_job_id=client_job_id)
             return
 
         if cmd == "offline_retrack":
@@ -906,31 +1008,34 @@ class BridgeServer:
                 return
             sens_pct = float(msg.get("sensitivity", self._crepe_sens))
             self._crepe_sens = sens_pct
+            client_job_id = str(msg.get("client_job_id") or "") or None
             self.offline_player.stop()
 
-            def progress(stage: str, pct: float, text: str) -> None:
-                self.emit(
-                    {
-                        "event": "job_progress",
-                        "stage": stage,
-                        "percent": round(float(pct), 1),
-                        "message": text,
-                    }
-                )
-
-            def task() -> OfflineJobResult:
+            def task(progress_cb, cancel_ev: JobCancelEvent) -> OfflineJobResult:
                 return retrack_existing_job(
                     job,
-                    progress=progress,
-                    cancel=self._cancel_event,
+                    progress=progress_cb,
+                    cancel=cancel_ev,
                     sensitivity=max(0.0, min(1.0, sens_pct / 100.0)),
                 )
 
-            self._run_offline_worker(req_id, task)
+            self._run_offline_worker(req_id, task, client_job_id=client_job_id)
             return
 
         if cmd == "offline_cancel":
-            self._cancel_event.set()
+            with self._job_lock:
+                old_id = self._active_job_id
+                old_cid = self._active_client_job_id
+                old_cancel = self._active_job_cancel
+                self._active_job_id += 1
+                self._active_job_cancel = None
+                self._active_client_job_id = None
+            if old_cancel is not None:
+                old_cancel.set()
+            cancel_extra: dict[str, Any] = {"job_id": old_id}
+            if old_cid:
+                cancel_extra["client_job_id"] = old_cid
+            self._emit_reply(req_id, "job_cancelled", **cancel_extra)
             return
 
         if cmd == "offline_set_source":
@@ -951,28 +1056,19 @@ class BridgeServer:
                 sens_pct = self._crepe_sens
                 audio_full = self._audio_full
                 sr_full = self._sr_full
+                client_job_id = str(msg.get("client_job_id") or "") or None
 
-                def progress(stage: str, pct: float, text: str) -> None:
-                    self.emit(
-                        {
-                            "event": "job_progress",
-                            "stage": stage,
-                            "percent": round(float(pct), 1),
-                            "message": text,
-                        }
-                    )
-
-                def task() -> OfflineJobResult:
+                def task(progress_cb, cancel_ev: JobCancelEvent) -> OfflineJobResult:
                     ft, fm, fraw = crepe_track_audio_with_raw(
                         audio_full,
                         sr_full,
-                        progress=progress,
+                        progress=progress_cb,
                         stage="track_full",
                         percent_start=5.0,
                         percent_end=95.0,
                         hop_s=0.02,
                         label="full mix",
-                        cancel=self._cancel_event,
+                        cancel=cancel_ev,
                         sensitive=True,
                         sensitivity=max(0.0, min(1.0, sens_pct / 100.0)),
                     )
@@ -999,7 +1095,7 @@ class BridgeServer:
                     )
                     return job
 
-                self._run_offline_worker(req_id, task)
+                self._run_offline_worker(req_id, task, client_job_id=client_job_id)
                 return
 
             ts, ms, duration = self._compute_active_curve(job, crepe_sens=self._crepe_sens)
@@ -1299,7 +1395,13 @@ class BridgeServer:
         self._emit_reply(req_id, "unknown_command", cmd=cmd)
 
     def shutdown(self) -> None:
-        self._cancel_event.set()
+        with self._job_lock:
+            self._active_job_id += 1
+            active_cancel = self._active_job_cancel
+            self._active_job_cancel = None
+            self._active_client_job_id = None
+        if active_cancel is not None:
+            active_cancel.set()
         self._app_update_cancel.set()
         self._stop_event.set()
         try:

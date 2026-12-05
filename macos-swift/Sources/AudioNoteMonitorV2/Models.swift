@@ -126,7 +126,7 @@ public struct AppUpdateInfo: Equatable, Sendable {
 
     public static let initial = AppUpdateInfo(
         state: "idle",
-        currentVersion: "1.1.0",
+        currentVersion: "1.1.1",
         latestVersion: "",
         releaseTag: "",
         releaseName: "",
@@ -140,7 +140,7 @@ public struct AppUpdateInfo: Equatable, Sendable {
         progress: 0,
         downloadedBytes: 0,
         totalBytes: 0,
-        summary: "v1.1.0",
+        summary: "v1.1.1",
         details: "",
         error: ""
     )

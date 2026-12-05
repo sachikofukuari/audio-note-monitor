@@ -195,6 +195,103 @@ class PitchAccuracyAndSpeedTests(unittest.TestCase):
                 self.assertIsNotNone(res2.acapella_midi)
                 self.assertGreaterEqual(int(np.isfinite(res2.acapella_midi).sum()), 80)
 
+    def test_quiet_reverb_octave_and_multiframe_needle_spikes_removed(self) -> None:
+        # 20 ms hop over 220 frames (4.4s)
+        n = 220
+        raw_hz = np.full(n, 440.0, dtype=np.float64)  # A4 (69)
+        raw_conf = np.full(n, 0.85, dtype=np.float64)
+        raw_rms = np.full(n, 0.20, dtype=np.float64)  # p90 ~= 0.20
+
+        # (a) Quiet reverb-tail +12 st octave tower (13 frames at 8% p90 between A4 frames)
+        raw_hz[20] = 880.0
+        raw_rms[20] = 0.06  # brief attack
+        raw_hz[21:33] = 880.0
+        raw_rms[21:33] = 0.016  # 8% of p90
+
+        # (b) 3-frame (60 ms) +19 st 3rd-harmonic needle spike (E6 = 1318.5 Hz) inside A4
+        raw_hz[55:58] = 1318.5
+        raw_rms[55:58] = 0.02
+
+        # (c) 3-frame quiet phrase-end +24 st whip before real silence
+        raw_hz[90:93] = 1760.0
+        raw_rms[90:93] = 0.02
+        raw_hz[93:120] = 0.0
+        raw_conf[93:120] = 0.0
+        raw_rms[93:120] = 0.0001
+
+        # (d) Genuine loud sustained A5 plateau (880 Hz at 80% p90 for 1.4s = 70 frames)
+        raw_hz[130:200] = 880.0
+        raw_conf[130:200] = 0.90
+        raw_rms[130:200] = 0.16
+
+        # (e) Short 80 ms same-note dip inside genuine A5 must still bridge smoothly
+        raw_conf[160:164] = 0.02
+        raw_rms[160:164] = 0.04
+        raw_hz[161:163] = 0.0
+
+        midis = finalize_pitch_curve(raw_hz, raw_conf, raw_rms, sensitivity=0.55, is_acapella=True, hop_s=0.02)
+
+        # (a) No +1 octave tower in 20..33
+        self.assertFalse(np.any(np.nan_to_num(midis[20:33], nan=0.0) > 76.0), "Quiet reverb octave tower survived")
+        # (b) 3-frame E6 needle removed cleanly without >75 outlier
+        self.assertFalse(np.any(np.nan_to_num(midis[52:62], nan=0.0) > 75.0), "3-frame E6 needle survived")
+        self.assertAlmostEqual(float(np.nanmedian(midis[52:62])), 69.0, delta=0.5)
+        # (c) Quiet +24 st phrase-end whip removed cleanly
+        self.assertTrue(np.all(np.isnan(midis[90:120])), "Phrase-end whip or silence should be unvoiced")
+        # (d) & (e) Genuine loud A5 plateau preserved & bridged across 80ms dip
+        a5_seg = midis[135:195]
+        self.assertTrue(np.all(np.isfinite(a5_seg)), "Genuine loud A5 had unexpected gaps")
+        self.assertAlmostEqual(float(np.median(a5_seg)), 81.0, delta=0.3)
+
+    def test_belted_a4_vibrato_weak_fundamental_never_flips_to_a5(self) -> None:
+        sr = 44100
+        dur = 2.5
+        t = np.arange(int(sr * dur), dtype=np.float32) / float(sr)
+        vib = 0.010 * np.sin(2.0 * np.pi * 5.3 * t)
+        ph = np.cumsum(2.0 * np.pi * 440.0 * (1.0 + vib) / float(sr))
+        # Belted open-vowel spectrum matching Yên Concert 257.9s: 2nd harmonic (880 Hz) ~6x fundamental (440 Hz)
+        belted = (
+            0.09 * np.sin(ph)
+            + 0.58 * np.sin(2.0 * ph)
+            + 0.11 * np.sin(3.0 * ph)
+            + 0.22 * np.sin(4.0 * ph)
+        ).astype(np.float32) * 0.5
+        _tb, mb, _rb = crepe_track_audio_with_raw(
+            belted, sr, hop_s=0.02, label="acapella", sensitivity=0.55
+        )
+        vb = mb[np.isfinite(mb)]
+        self.assertGreater(len(vb), 90)
+        self.assertAlmostEqual(float(np.median(vb)), 69.0, delta=0.45, msg=f"Belted A4 median={vb.mean():.2f}")
+        self.assertEqual(int(np.sum(vb >= 76.0)), 0, f"Belted A4 flipped to A5: max={vb.max():.2f}")
+
+        # Genuine breathy + vibrato A5 must still track cleanly at A5 (81.0)
+        rng = np.random.default_rng(7)
+        ph5 = np.cumsum(2.0 * np.pi * 880.0 * (1.0 + 0.012 * np.sin(2.0 * np.pi * 5.5 * t)) / float(sr))
+        true_a5_vib = (
+            0.45 * np.sin(ph5) + 0.20 * np.sin(2.0 * ph5) + 0.08 * np.sin(3.0 * ph5)
+            + 0.012 * rng.standard_normal(len(t))
+        ).astype(np.float32)
+        _t5, m5, _r5 = crepe_track_audio_with_raw(
+            true_a5_vib, sr, hop_s=0.02, label="acapella", sensitivity=0.55
+        )
+        v5 = m5[np.isfinite(m5)]
+        self.assertGreater(len(v5), 80)
+        self.assertAlmostEqual(float(np.median(v5)), 81.0, delta=0.5)
+
+        # Continuous mid-note +12 st plateau unwrapper (Pass A0)
+        n = 120
+        hz_u = np.full(n, 440.0, dtype=np.float64)
+        conf_u = np.full(n, 0.90, dtype=np.float64)
+        rms_u = np.full(n, 0.25, dtype=np.float64)
+        odd_u = np.full(n, 0.14, dtype=np.float64)
+        hz_u[45:75] = 880.0  # 0.6s mid-note octave flip
+        unwrapped = finalize_pitch_curve(
+            hz_u, conf_u, rms_u, sensitivity=0.55, is_acapella=True, hop_s=0.02, raw_odd=odd_u
+        )
+        self.assertTrue(np.all(np.isfinite(unwrapped[10:110])))
+        self.assertEqual(int(np.sum(unwrapped >= 76.0)), 0, f"Mid-note +12st plateau not unwrapped: {unwrapped.max():.2f}")
+        self.assertAlmostEqual(float(np.median(unwrapped[45:75])), 69.0, delta=0.2)
+
 
 if __name__ == "__main__":
     unittest.main()

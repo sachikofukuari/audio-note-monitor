@@ -461,8 +461,13 @@ struct BottomFloatingControlDock: View {
 
                 if store.jobBusy || store.jobPercent > 0 && store.jobPercent < 100 {
                     HStack(spacing: 10) {
-                        ProgressView(value: store.jobPercent, total: 100)
+                        ProgressView(value: min(100, max(0, store.jobPercent)), total: 100)
                             .tint(AppTheme.roseAccent)
+                        Text("\(Int(store.jobPercent.rounded()))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 36, alignment: .trailing)
+                            .fixedSize()
                         Text(store.jobMessage)
                             .font(.caption)
                             .foregroundStyle(.secondary)

@@ -457,6 +457,178 @@ class TestProductionV2(unittest.TestCase):
             )
             self.assertEqual(r.returncode, 0, msg=r.stderr + r.stdout)
 
+    def test_bridge_offline_progress_emits_intermediate_percentages(self) -> None:
+        import io
+        import threading
+        from anm2.bridge.server import BridgeServer
+        from anm2.core.pipeline import OfflineJobResult
+
+        events: list[dict] = []
+        ev_lock = threading.Lock()
+        done_ev = threading.Event()
+
+        srv = BridgeServer(io.StringIO())
+        try:
+            def _capture(payload: dict) -> None:
+                with ev_lock:
+                    events.append(payload)
+                if payload.get("event") == "offline_loaded":
+                    done_ev.set()
+
+            srv.emit = _capture  # type: ignore[method-assign]
+            with tempfile.NamedTemporaryFile(suffix=".wav") as tmpf:
+                tmp_path = Path(tmpf.name)
+                fake_t = np.linspace(0.0, 1.0, 20, dtype=np.float64)
+                fake_m = np.full(20, 69.0, dtype=np.float64)
+                fake_res = OfflineJobResult(
+                    title="progress_test",
+                    source_url=str(tmp_path),
+                    full_mix_path=tmp_path,
+                    acapella_path=None,
+                    sample_rate=44100,
+                    full_t=fake_t,
+                    full_midi=fake_m,
+                    acapella_t=None,
+                    acapella_midi=None,
+                    meta={"duration": 1.0},
+                    audio_full=np.zeros(4410, dtype=np.float32),
+                    audio_acapella=None,
+                )
+
+                def fake_local_job(*_a, progress=None, **_kw):
+                    for pct, stg in ((15.0, "download"), (48.0, "separate"), (76.0, "track"), (96.0, "track")):
+                        if progress is not None:
+                            progress({"stage": stg, "percent": pct, "message": f"Step {pct:.0f}%"})
+                        time.sleep(0.02)
+                    return fake_res
+
+                with mock.patch("anm2.bridge.server.run_local_file_job", side_effect=fake_local_job):
+                    srv.handle_command(
+                        {
+                            "cmd": "offline_run_file",
+                            "id": "r_prog",
+                            "path": str(tmp_path),
+                            "client_job_id": "job_prog_1",
+                        }
+                    )
+                    self.assertTrue(done_ev.wait(timeout=5.0), "Timed out waiting for offline_loaded")
+
+            prog_evs = [e for e in events if e.get("event") == "job_progress"]
+            pcts = [float(e.get("percent", 0.0)) for e in prog_evs]
+            self.assertGreaterEqual(len(prog_evs), 3, msg=f"Expected multiple progress ticks: {prog_evs}")
+            self.assertTrue(all(0.0 < p < 100.0 for p in pcts), msg=f"Unexpected pcts: {pcts}")
+            self.assertEqual(pcts, sorted(pcts), msg=f"Progress pcts not monotonic: {pcts}")
+            self.assertTrue(all(e.get("client_job_id") == "job_prog_1" for e in prog_evs))
+            loaded = [e for e in events if e.get("event") == "offline_loaded"]
+            self.assertEqual(len(loaded), 1)
+            self.assertEqual(loaded[0].get("client_job_id"), "job_prog_1")
+        finally:
+            srv.shutdown()
+
+    def test_bridge_offline_cancel_is_instant_and_suppresses_stale_events(self) -> None:
+        import io
+        import threading
+        from anm2.bridge.server import BridgeServer
+        from anm2.core.pipeline import JobCancelled, OfflineJobResult
+
+        events: list[dict] = []
+        ev_lock = threading.Lock()
+        started_job1 = threading.Event()
+        release_job1 = threading.Event()
+        done_job2 = threading.Event()
+
+        srv = BridgeServer(io.StringIO())
+        try:
+            def _capture(payload: dict) -> None:
+                with ev_lock:
+                    events.append(payload)
+                if payload.get("event") == "offline_loaded" and payload.get("client_job_id") == "job_c2":
+                    done_job2.set()
+
+            srv.emit = _capture  # type: ignore[method-assign]
+            with tempfile.NamedTemporaryFile(suffix=".wav") as tmpf:
+                tmp_path = Path(tmpf.name)
+                fake_res2 = OfflineJobResult(
+                    title="job2",
+                    source_url=str(tmp_path),
+                    full_mix_path=tmp_path,
+                    acapella_path=None,
+                    sample_rate=44100,
+                    full_t=np.array([0.0, 0.5], dtype=np.float64),
+                    full_midi=np.array([69.0, 69.0], dtype=np.float64),
+                    acapella_t=None,
+                    acapella_midi=None,
+                    meta={"duration": 0.5},
+                    audio_full=np.zeros(2205, dtype=np.float32),
+                    audio_acapella=None,
+                )
+
+                call_n = [0]
+
+                def fake_local_job(*_a, progress=None, cancel=None, **_kw):
+                    call_n[0] += 1
+                    idx = call_n[0]
+                    if idx == 1:
+                        started_job1.set()
+                        release_job1.wait(timeout=2.0)
+                        if progress is not None:
+                            progress({"stage": "track", "percent": 55.0, "message": "stale"})
+                        if cancel is not None and cancel.is_set():
+                            raise JobCancelled("Cancelled by user")
+                        return fake_res2
+                    if progress is not None:
+                        progress({"stage": "track", "percent": 60.0, "message": "job2 active"})
+                    return fake_res2
+
+                with mock.patch("anm2.bridge.server.run_local_file_job", side_effect=fake_local_job):
+                    srv.handle_command(
+                        {"cmd": "offline_run_file", "id": "r1", "path": str(tmp_path), "client_job_id": "job_c1"}
+                    )
+                    self.assertTrue(started_job1.wait(timeout=2.0))
+
+                    t0 = time.perf_counter()
+                    srv.handle_command({"cmd": "offline_cancel", "id": "r_cancel"})
+                    cancel_dt = time.perf_counter() - t0
+                    self.assertLess(cancel_dt, 0.15, f"offline_cancel blocked: {cancel_dt:.3f}s")
+
+                    cancelled_evs = [e for e in events if e.get("event") == "job_cancelled"]
+                    self.assertEqual(len(cancelled_evs), 1, msg=f"Expected immediate job_cancelled: {events}")
+                    self.assertEqual(cancelled_evs[0].get("client_job_id"), "job_c1")
+
+                    # Start a second job right away while job 1 is still winding down
+                    srv.handle_command(
+                        {"cmd": "offline_run_file", "id": "r2", "path": str(tmp_path), "client_job_id": "job_c2"}
+                    )
+                    release_job1.set()
+                    self.assertTrue(done_job2.wait(timeout=5.0), f"Job 2 did not finish cleanly: {events}")
+
+            rejected = [e for e in events if e.get("event") == "job_rejected"]
+            self.assertEqual(rejected, [], msg=f"New job after cancel was rejected: {rejected}")
+            stale = [e for e in events if e.get("event") == "job_progress" and e.get("client_job_id") == "job_c1"]
+            self.assertEqual(stale, [], msg=f"Stale progress leaked from cancelled job 1: {stale}")
+        finally:
+            release_job1.set()
+            srv.shutdown()
+
+    def test_cancellable_subprocess_kills_child_promptly(self) -> None:
+        import threading
+        from anm2.core.pipeline import JobCancelEvent, JobCancelled, _run_cancellable_subprocess
+
+        ev = JobCancelEvent()
+        timer = threading.Timer(0.15, ev.set)
+        timer.start()
+        t0 = time.perf_counter()
+        try:
+            with self.assertRaises(JobCancelled):
+                _run_cancellable_subprocess(
+                    [sys.executable, "-c", "import time; time.sleep(10)"],
+                    cancel=ev,
+                )
+        finally:
+            timer.cancel()
+        elapsed = time.perf_counter() - t0
+        self.assertLess(elapsed, 1.0, f"Subprocess cancel took too long: {elapsed:.2f}s")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -98,14 +98,20 @@ public final class AppStore {
 
     private let bridge = PythonBridge()
     private var reqCounter: Int = 0
+    private var jobTokenCounter: Int = 0
+    private var activeJobToken: String?
     private var started = false
     public var disableBridgeForShowcase = false
     private var keyMonitor: Any?
+    private var mouseMonitor: Any?
 
     public init() {}
 
     isolated deinit {
         if let m = keyMonitor {
+            NSEvent.removeMonitor(m)
+        }
+        if let m = mouseMonitor {
             NSEvent.removeMonitor(m)
         }
         bridge.shutdown()
@@ -137,7 +143,17 @@ public final class AppStore {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
         }
+        if let mouseMonitor {
+            NSEvent.removeMonitor(mouseMonitor)
+            self.mouseMonitor = nil
+        }
         bridge.shutdown()
+    }
+
+    public func dismissTextFocus() {
+        if let win = NSApp.keyWindow, win.firstResponder is NSTextView {
+            win.makeFirstResponder(nil)
+        }
     }
 
     private func installSpacebarMonitor() {
@@ -145,8 +161,18 @@ public final class AppStore {
             NSEvent.removeMonitor(old)
             keyMonitor = nil
         }
+        if let oldMouse = mouseMonitor {
+            NSEvent.removeMonitor(oldMouse)
+            mouseMonitor = nil
+        }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
+            if event.keyCode == 53,
+               let win = NSApp.keyWindow,
+               win.firstResponder is NSTextView {
+                win.makeFirstResponder(nil)
+                return nil
+            }
             if event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
                 if let responder = NSApp.keyWindow?.firstResponder,
                    responder is NSTextView {
@@ -159,11 +185,35 @@ public final class AppStore {
             }
             return event
         }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            guard let win = event.window,
+                  win.firstResponder is NSTextView else {
+                return event
+            }
+            var view = win.contentView?.hitTest(event.locationInWindow)
+            var inTextControl = false
+            while let cur = view {
+                if cur is NSTextField || cur is NSTextView {
+                    inTextControl = true
+                    break
+                }
+                view = cur.superview
+            }
+            if !inTextControl {
+                win.makeFirstResponder(nil)
+            }
+            return event
+        }
     }
 
     private func nextId() -> String {
         reqCounter += 1
         return "r\(reqCounter)"
+    }
+
+    private func nextJobToken() -> String {
+        jobTokenCounter += 1
+        return "j\(jobTokenCounter)"
     }
 
     private func send(_ cmd: String, _ extra: [String: Any] = [:]) {
@@ -356,6 +406,7 @@ public final class AppStore {
     }
 
     public func toggleLivePlayback() {
+        dismissTextFocus()
         if isLivePlaying {
             send("live_pause")
         } else {
@@ -371,6 +422,7 @@ public final class AppStore {
     }
 
     public func toggleOfflinePlayback() {
+        dismissTextFocus()
         if offlinePlaying {
             send("offline_pause")
         } else {
@@ -438,8 +490,11 @@ public final class AppStore {
     }
 
     public func runOfflineUrl(forceRedownload: Bool = false) {
+        dismissTextFocus()
         let trimmed = urlInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        let token = nextJobToken()
+        activeJobToken = token
         jobBusy = true
         jobPercent = 2
         jobMessage = "Starting Song Studio…"
@@ -450,11 +505,13 @@ public final class AppStore {
             "end_text": clipEnd,
             "sensitivity": crepeSensitivity,
             "skip_separate": false,
-            "force_redownload": forceRedownload
+            "force_redownload": forceRedownload,
+            "client_job_id": token
         ])
     }
 
     public func openLocalFilePanel() {
+        dismissTextFocus()
         let panel = NSOpenPanel()
         panel.title = "Open Audio File for Song Studio"
         panel.canChooseFiles = true
@@ -466,10 +523,13 @@ public final class AppStore {
     }
 
     public func openLocalFile(_ url: URL) {
+        dismissTextFocus()
         withAnimation(.smooth(duration: 0.35)) {
             mode = .studio
         }
         urlInput = url.path
+        let token = nextJobToken()
+        activeJobToken = token
         jobBusy = true
         jobPercent = 5
         jobMessage = "Loading \(url.lastPathComponent)…"
@@ -479,30 +539,48 @@ public final class AppStore {
             "start_text": clipStart,
             "end_text": clipEnd,
             "sensitivity": crepeSensitivity,
-            "skip_separate": false
+            "skip_separate": false,
+            "client_job_id": token
         ])
     }
 
     public func retrackCurrentSession() {
+        dismissTextFocus()
         guard offlineSession != nil else { return }
+        let token = nextJobToken()
+        activeJobToken = token
         jobBusy = true
         jobPercent = 4
         jobMessage = "Re-tracking CREPE at \(Int(crepeSensitivity))%…"
         savePrefPatch(["crepe_sensitivity": Int(crepeSensitivity.rounded())])
-        send("offline_retrack", ["sensitivity": crepeSensitivity])
+        send("offline_retrack", ["sensitivity": crepeSensitivity, "client_job_id": token])
     }
 
     public func cancelOfflineJob() {
+        dismissTextFocus()
+        activeJobToken = nil
+        jobBusy = false
+        jobStage = "cancelled"
+        jobPercent = 0
+        jobMessage = "Cancelled"
         send("offline_cancel")
     }
 
     public func toggleOfflineSource(_ acapella: Bool) {
+        dismissTextFocus()
         useAcapella = acapella
         savePrefPatch(["acapella_mode": acapella])
-        send("offline_set_source", ["use_acapella": acapella])
+        if !acapella {
+            let token = nextJobToken()
+            activeJobToken = token
+            send("offline_set_source", ["use_acapella": acapella, "client_job_id": token])
+        } else {
+            send("offline_set_source", ["use_acapella": acapella])
+        }
     }
 
     public func openHistoryEntry(_ entry: HistoryItem) {
+        dismissTextFocus()
         withAnimation(.smooth(duration: 0.35)) {
             mode = .studio
         }
@@ -523,6 +601,7 @@ public final class AppStore {
     }
 
     public func newStudioSession() {
+        dismissTextFocus()
         offlineSession = nil
         offlinePlaying = false
         offlinePlayhead = 0
@@ -733,12 +812,23 @@ public final class AppStore {
             liveNote = .empty
 
         case "job_progress":
+            if let cid = msg["client_job_id"] as? String {
+                guard cid == activeJobToken else { return }
+            } else {
+                guard jobBusy else { return }
+            }
             jobBusy = true
             jobStage = msg["stage"] as? String ?? "working"
-            jobPercent = msg["percent"] as? Double ?? 0.0
+            jobPercent = min(100.0, max(0.0, msg["percent"] as? Double ?? 0.0))
             jobMessage = msg["message"] as? String ?? ""
 
         case "job_cancelled":
+            if let cid = msg["client_job_id"] as? String,
+               let active = activeJobToken,
+               cid != active {
+                return
+            }
+            activeJobToken = nil
             jobBusy = false
             jobStage = "cancelled"
             jobPercent = 0
@@ -748,6 +838,10 @@ public final class AppStore {
             jobMessage = msg["message"] as? String ?? "Job busy"
 
         case "offline_loaded":
+            if let cid = msg["client_job_id"] as? String {
+                guard cid == activeJobToken else { return }
+            }
+            activeJobToken = nil
             jobBusy = false
             jobStage = "ready"
             jobPercent = 100.0
@@ -854,7 +948,9 @@ public final class AppStore {
             }
 
         case "error_advice":
+            activeJobToken = nil
             jobBusy = false
+            jobPercent = 0
             let context = msg["context"] as? String ?? "Error"
             let raw = msg["raw"] as? String ?? ""
             if let adv = msg["advice"] as? [String: Any] {

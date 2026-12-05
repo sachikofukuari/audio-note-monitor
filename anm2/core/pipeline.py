@@ -35,6 +35,8 @@ from .prefs import load_prefs
 
 logger = logging.getLogger(__name__)
 
+_DECODER_VERSION = 2
+
 ProgressCb = Callable[[dict], None]
 CancelFlag = Optional[threading.Event]
 
@@ -50,6 +52,115 @@ _YT_ID_PATTERNS = (
 
 class JobCancelled(Exception):
     """Raised when the user cancels an offline job."""
+
+
+class JobCancelEvent(threading.Event):
+    """Thread-safe cancellation flag that also terminates active child processes immediately."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._proc_lock = threading.Lock()
+        self._procs: set[subprocess.Popen] = set()
+
+    def register_proc(self, proc: subprocess.Popen) -> None:
+        with self._proc_lock:
+            already = self.is_set()
+            if not already:
+                self._procs.add(proc)
+        if already:
+            _terminate_proc_fast(proc)
+
+    def unregister_proc(self, proc: subprocess.Popen) -> None:
+        with self._proc_lock:
+            self._procs.discard(proc)
+
+    def set(self) -> None:
+        super().set()
+        with self._proc_lock:
+            procs = list(self._procs)
+            self._procs.clear()
+        for proc in procs:
+            _terminate_proc_fast(proc)
+
+
+def _terminate_proc_fast(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=0.08)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def _run_cancellable_subprocess(
+    cmd: list[str],
+    *,
+    cancel: CancelFlag = None,
+    timeout: float | None = None,
+) -> tuple[int, str, str]:
+    """Run a subprocess with background pipe draining and fast cancellation checks."""
+    _check_cancel(cancel)
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        **subprocess_window_kwargs(),
+    )
+    out_buf: list[str] = []
+    err_buf: list[str] = []
+
+    def _drain(pipe, dst: list[str]) -> None:
+        if pipe is None:
+            return
+        try:
+            dst.append(pipe.read())
+        except Exception:
+            pass
+
+    t_out = threading.Thread(target=_drain, args=(proc.stdout, out_buf), daemon=True)
+    t_err = threading.Thread(target=_drain, args=(proc.stderr, err_buf), daemon=True)
+    t_out.start()
+    t_err.start()
+
+    if isinstance(cancel, JobCancelEvent):
+        cancel.register_proc(proc)
+    t0 = time.monotonic()
+    try:
+        while proc.poll() is None:
+            if cancel is not None and cancel.is_set():
+                _terminate_proc_fast(proc)
+                raise JobCancelled("Cancelled by user")
+            if timeout is not None and (time.monotonic() - t0) >= timeout:
+                _terminate_proc_fast(proc)
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            try:
+                proc.wait(timeout=0.06)
+            except subprocess.TimeoutExpired:
+                continue
+        _check_cancel(cancel)
+        t_out.join(timeout=1.0)
+        t_err.join(timeout=1.0)
+        return int(proc.returncode or 0), "".join(out_buf), "".join(err_buf)
+    except JobCancelled:
+        _terminate_proc_fast(proc)
+        raise
+    finally:
+        if isinstance(cancel, JobCancelEvent):
+            cancel.unregister_proc(proc)
+        for p in (proc.stdout, proc.stderr):
+            if p is not None:
+                try:
+                    p.close()
+                except Exception:
+                    pass
 
 
 def _check_cancel(cancel: CancelFlag) -> None:
@@ -79,8 +190,10 @@ def _emit(
     }
     try:
         cb(payload)
-    except Exception:
-        pass
+    except JobCancelled:
+        raise
+    except Exception as exc:
+        logger.warning("Progress callback failed: %s", exc)
 
 
 def ensure_data_dir() -> Path:
@@ -154,11 +267,12 @@ def format_timestamp(sec: float) -> str:
     return f"{m}:{s:04.1f}"
 
 
-def probe_audio_info(path: Path) -> tuple[float, int]:
+def probe_audio_info(path: Path, *, cancel: CancelFlag = None) -> tuple[float, int]:
     """
     Fast audio metadata lookup returning (duration_seconds, sample_rate)
     without decoding samples into memory.
     """
+    _check_cancel(cancel)
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"Audio file not found: {path}")
@@ -175,7 +289,7 @@ def probe_audio_info(path: Path) -> tuple[float, int]:
 
     ffprobe = shutil.which("ffprobe")
     if ffprobe:
-        r = subprocess.run(
+        rc, out_s, _err_s = _run_cancellable_subprocess(
             [
                 ffprobe,
                 "-v",
@@ -188,13 +302,11 @@ def probe_audio_info(path: Path) -> tuple[float, int]:
                 "json",
                 str(path),
             ],
-            capture_output=True,
-            text=True,
-            **subprocess_window_kwargs(),
+            cancel=cancel,
         )
-        if r.returncode == 0 and r.stdout:
+        if rc == 0 and out_s:
             try:
-                data = json.loads(r.stdout)
+                data = json.loads(out_s)
                 dur = float((data.get("format") or {}).get("duration") or 0.0)
                 streams = data.get("streams") or []
                 sr = int(streams[0].get("sample_rate") or 44100) if streams else 44100
@@ -206,7 +318,14 @@ def probe_audio_info(path: Path) -> tuple[float, int]:
     raise RuntimeError(f"Could not probe audio metadata for {path.name}")
 
 
-def _ffmpeg_decode(path: Path, *, channels: int = 1, sample_rate: int = 44100) -> tuple[np.ndarray, int]:
+def _ffmpeg_decode(
+    path: Path,
+    *,
+    channels: int = 1,
+    sample_rate: int = 44100,
+    cancel: CancelFlag = None,
+) -> tuple[np.ndarray, int]:
+    _check_cancel(cancel)
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError(
@@ -235,12 +354,12 @@ def _ffmpeg_decode(path: Path, *, channels: int = 1, sample_rate: int = 44100) -
             "wav",
             str(tmp),
         ]
-        r = subprocess.run(cmd, capture_output=True, text=True, **subprocess_window_kwargs())
-        if r.returncode != 0 or not tmp.is_file() or tmp.stat().st_size < 100:
-            err = (r.stderr or r.stdout or "").strip()
+        rc, out_s, err_s = _run_cancellable_subprocess(cmd, cancel=cancel)
+        if rc != 0 or not tmp.is_file() or tmp.stat().st_size < 100:
+            err = (err_s or out_s or "").strip()
             raise RuntimeError(
                 f"ffmpeg could not decode {path.name} "
-                f"(code {r.returncode}, size {path.stat().st_size} bytes). "
+                f"(code {rc}, size {path.stat().st_size} bytes). "
                 f"{err[-300:] if err else 'Invalid/corrupt audio file.'}"
             )
         import soundfile as sf
@@ -254,8 +373,9 @@ def _ffmpeg_decode(path: Path, *, channels: int = 1, sample_rate: int = 44100) -
             pass
 
 
-def load_audio_mono(path: Path) -> tuple[np.ndarray, int]:
+def load_audio_mono(path: Path, *, cancel: CancelFlag = None) -> tuple[np.ndarray, int]:
     """Load any common audio file → mono float32, native sample rate."""
+    _check_cancel(cancel)
     path = Path(path)
     try:
         import soundfile as sf
@@ -266,8 +386,10 @@ def load_audio_mono(path: Path) -> tuple[np.ndarray, int]:
     except Exception:
         pass
     try:
-        data, sr = _ffmpeg_decode(path, channels=1, sample_rate=44100)
+        data, sr = _ffmpeg_decode(path, channels=1, sample_rate=44100, cancel=cancel)
         return data.mean(axis=1).astype(np.float32), int(sr)
+    except JobCancelled:
+        raise
     except Exception:
         pass
     try:
@@ -282,8 +404,9 @@ def load_audio_mono(path: Path) -> tuple[np.ndarray, int]:
         ) from e
 
 
-def load_audio_stereo(path: Path) -> tuple[np.ndarray, int]:
+def load_audio_stereo(path: Path, *, cancel: CancelFlag = None) -> tuple[np.ndarray, int]:
     """Load audio as shape (2, N) float32 for true stereo Demucs vocal separation."""
+    _check_cancel(cancel)
     path = Path(path)
     try:
         import soundfile as sf
@@ -298,13 +421,15 @@ def load_audio_stereo(path: Path) -> tuple[np.ndarray, int]:
     except Exception:
         pass
     try:
-        data, sr = _ffmpeg_decode(path, channels=2, sample_rate=44100)
+        data, sr = _ffmpeg_decode(path, channels=2, sample_rate=44100, cancel=cancel)
         if data.shape[1] >= 2:
             stereo = np.ascontiguousarray(data[:, :2].T, dtype=np.float32)
         else:
             mono = data[:, 0]
             stereo = np.stack([mono, mono], axis=0).astype(np.float32)
         return stereo, int(sr)
+    except JobCancelled:
+        raise
     except Exception:
         pass
     try:
@@ -401,8 +526,11 @@ def _ffmpeg_cut(
     dst: Path,
     start_s: float,
     end_s: float,
+    *,
+    cancel: CancelFlag = None,
 ) -> None:
     """Cut [start_s, end_s) cleanly with ffmpeg (-ss after -i for accuracy)."""
+    _check_cancel(cancel)
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("ffmpeg is required to cut audio clips.")
@@ -435,10 +563,10 @@ def _ffmpeg_cut(
         *codec_args,
         str(dst),
     ]
-    r = subprocess.run(cmd, capture_output=True, text=True, **subprocess_window_kwargs())
-    if r.returncode != 0 or not dst.is_file():
-        err = (r.stderr or r.stdout or "unknown error").strip()
-        raise RuntimeError(f"ffmpeg cut failed (code {r.returncode}): {err[-500:]}")
+    rc, out_s, err_s = _run_cancellable_subprocess(cmd, cancel=cancel)
+    if rc != 0 or not dst.is_file():
+        err = (err_s or out_s or "unknown error").strip()
+        raise RuntimeError(f"ffmpeg cut failed (code {rc}): {err[-500:]}")
     if dst.stat().st_size < 2048:
         try:
             dst.unlink(missing_ok=True)
@@ -458,6 +586,8 @@ def _build_ydl_base_opts(*, fallback_clients: bool = False) -> dict:
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
+        "socket_timeout": 10,
+        "retries": 2,
     }
 
     deno = shutil.which("deno")
@@ -561,7 +691,7 @@ def _cut_clip_to_path(
             raise RuntimeError("ffmpeg not found")
         if cut_path.is_file() and cut_path.stat().st_size < 4096:
             cut_path.unlink(missing_ok=True)
-        _ffmpeg_cut(src_path, cut_path, s0, s1)
+        _ffmpeg_cut(src_path, cut_path, s0, s1, cancel=cancel)
         _maybe_cleanup_src(cut_path)
         return cut_path
     except JobCancelled:
@@ -576,7 +706,7 @@ def _cut_clip_to_path(
             eta_s=None,
             cancel=cancel,
         )
-        audio, sr = load_audio_mono(src_path)
+        audio, sr = load_audio_mono(src_path, cancel=cancel)
         i0 = max(0, int(s0 * sr))
         i1 = min(len(audio), int(s1 * sr))
         if i1 <= i0:
@@ -665,6 +795,14 @@ def download_audio(
                 break
 
     if cached is None and not info:
+        _emit(
+            progress,
+            stage="download",
+            percent=4.0,
+            message="Fetching track info…",
+            eta_s=None,
+            cancel=cancel,
+        )
         probe_opts = _build_ydl_base_opts(fallback_clients=False)
         probe_opts["skip_download"] = True
         try:
@@ -675,8 +813,11 @@ def download_audio(
                 if info:
                     mid = str(info.get("id") or mid or "")
                     title = str(info.get("title") or mid or "media")
+        except JobCancelled:
+            raise
         except Exception:
             info = None
+        _check_cancel(cancel)
         if mid:
             cached = find_cached_full_mix(mid)
 
@@ -721,6 +862,9 @@ def download_audio(
                     cancel=cancel,
                 )
 
+        def post_hook(_d: dict) -> None:
+            _check_cancel(cancel)
+
         outtmpl = str(out_dir / "%(id)s.%(ext)s")
 
         def _do_download(fallback_clients: bool) -> tuple[Path, dict]:
@@ -730,6 +874,7 @@ def download_audio(
                     "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
                     "outtmpl": outtmpl,
                     "progress_hooks": [hook],
+                    "postprocessor_hooks": [post_hook],
                     "noprogress": True,
                 }
             )
@@ -803,12 +948,16 @@ def download_audio(
             s0 = 0.0
         if s1 is None:
             try:
-                dur_full, _sr_full = probe_audio_info(path)
+                dur_full, _sr_full = probe_audio_info(path, cancel=cancel)
                 s1 = dur_full
+            except JobCancelled:
+                raise
             except Exception:
                 try:
-                    audio_tmp, sr_tmp = load_audio_mono(path)
+                    audio_tmp, sr_tmp = load_audio_mono(path, cancel=cancel)
                     s1 = len(audio_tmp) / float(sr_tmp)
+                except JobCancelled:
+                    raise
                 except Exception:
                     s1 = s0 + 30.0
         if s1 <= s0:
@@ -828,9 +977,11 @@ def download_audio(
     _check_cancel(cancel)
     is_clip = s0 is not None or s1 is not None
     try:
-        audio_dur, sr = probe_audio_info(path)
+        audio_dur, sr = probe_audio_info(path, cancel=cancel)
+    except JobCancelled:
+        raise
     except Exception:
-        audio_tmp, sr = load_audio_mono(path)
+        audio_tmp, sr = load_audio_mono(path, cancel=cancel)
         audio_dur = len(audio_tmp) / float(sr)
 
     if is_clip and s0 is not None and s1 is not None:
@@ -858,7 +1009,7 @@ def download_audio(
         else:
             final = out_dir / f"{safe}_{mid}_full.wav"
         if path.resolve() != final.resolve():
-            audio_tmp, sr = load_audio_mono(path)
+            audio_tmp, sr = load_audio_mono(path, cancel=cancel)
             save_wav(final, audio_tmp, sr)
         else:
             final = path
@@ -1011,18 +1162,53 @@ def _run_demucs_on_device(
         _emit(
             progress,
             stage="separate",
-            percent=55.0,
+            percent=46.0,
             message=f"Demucs single-pass on {device} ({dur:.1f}s)…",
             eta_s=max(1.0, dur * 0.25),
             cancel=cancel,
         )
-        with torch.inference_mode():
-            _origin, stems = sep.separate_tensor(wav, sr=sr)
+        dem_done = [0]
+
+        def _demucs_cb(info: dict) -> None:
+            _check_cancel(cancel)
+            if info.get("state") == "end":
+                dem_done[0] += 1
+            total_models = max(1, int(info.get("models") or 1))
+            audio_len = max(1, int(info.get("audio_length") or n_work))
+            seg_off = float(info.get("segment_offset") or 0.0)
+            frac = max(float(dem_done[0]) / float(total_models), min(0.95, seg_off / float(audio_len)))
+            _emit(
+                progress,
+                stage="separate",
+                percent=46.0 + 25.0 * min(1.0, frac),
+                message=f"Demucs single-pass on {device} ({dur:.1f}s)…",
+                eta_s=None,
+                cancel=cancel,
+            )
+
+        try:
+            sep.update_parameter(callback=_demucs_cb)
+            with torch.inference_mode():
+                _origin, stems = sep.separate_tensor(wav, sr=sr)
+        finally:
+            try:
+                sep.update_parameter(callback=None)
+            except Exception:
+                pass
+        _check_cancel(cancel)
         v_out = _extract_vocals_stem(stems)[:n_work]
         if len(v_out) < n_work:
             v_out = np.pad(v_out, (0, n_work - len(v_out)))
         if not np.all(np.isfinite(v_out)):
             raise RuntimeError(f"Non-finite Demucs output on {device}")
+        _emit(
+            progress,
+            stage="separate",
+            percent=72.0,
+            message=f"Demucs single-pass complete on {device}",
+            eta_s=0.0,
+            cancel=cancel,
+        )
         return v_out
 
     # Multi-chunk track: use 10% Hann overlap with split=False (no double internal overlap)
@@ -1055,13 +1241,13 @@ def _run_demucs_on_device(
         wav = torch.from_numpy(np.ascontiguousarray(piece, dtype=np.float32))
 
         elapsed = time.perf_counter() - t0
-        rate = max((i + 1) / max(elapsed, 0.05), 0.05)
-        remain = (n_chunks - i - 1) / rate
+        rate = max(i / max(elapsed, 0.05), 0.05) if i > 0 else 1.25
+        remain = (n_chunks - i) / rate
         note = " · capped" if truncated and i == 0 else ""
         _emit(
             progress,
             stage="separate",
-            percent=48.0 + 22.0 * (i / max(1, n_chunks)),
+            percent=44.0 + 28.0 * (i / max(1, n_chunks)),
             message=f"Demucs vocal strip: chunk {i + 1}/{n_chunks} ({100.0 * i / max(1, n_chunks):.0f}%){note}",
             eta_s=remain if i > 0 else max(2.0, n_chunks * 0.8),
             cancel=cancel,
@@ -1069,6 +1255,19 @@ def _run_demucs_on_device(
 
         with torch.inference_mode():
             _origin, stems = sep.separate_tensor(wav, sr=sr)
+        _check_cancel(cancel)
+
+        done_frac = (i + 1) / max(1, n_chunks)
+        elapsed2 = time.perf_counter() - t0
+        remain2 = (elapsed2 / max(done_frac, 1e-3)) * (1.0 - done_frac)
+        _emit(
+            progress,
+            stage="separate",
+            percent=44.0 + 28.0 * done_frac,
+            message=f"Demucs vocal strip: chunk {i + 1}/{n_chunks} ({100.0 * done_frac:.0f}%){note}",
+            eta_s=remain2,
+            cancel=cancel,
+        )
 
         v = _extract_vocals_stem(stems)[:chunk_n].astype(np.float64)
         if not np.all(np.isfinite(v)):
@@ -1112,7 +1311,7 @@ def _demucs_separate_vocals_array(
         stereo = stereo_audio
         orig_sr = int(stereo_sr)
     else:
-        stereo, orig_sr = load_audio_stereo(mix_path)
+        stereo, orig_sr = load_audio_stereo(mix_path, cancel=cancel)
         orig_sr = int(orig_sr)
     n_orig = stereo.shape[1]
 
@@ -1343,7 +1542,7 @@ def crepe_track_audio_with_raw(
             hop_s = 0.02
         hop_16k = max(160, int(round(hop_s * target_sr)))
         on_gpu = device in ("mps", "cuda")
-        batch_size = 1024 if on_gpu else 256
+        batch_size = 512 if on_gpu else 128
         is_aca = "acapella" in (label or "").lower() or "vocal" in (label or "").lower()
 
         _emit(
@@ -1359,7 +1558,9 @@ def crepe_track_audio_with_raw(
         )
 
         # Fast C resampling via soxr
+        _check_cancel(cancel)
         x16_raw = resample_mono(x, sr, target_sr).astype(np.float32)
+        _check_cancel(cancel)
         if len(x16_raw):
             x16_raw = x16_raw - float(np.mean(x16_raw))
         peak_raw = float(np.max(np.abs(x16_raw))) if len(x16_raw) else 0.0
@@ -1387,6 +1588,14 @@ def crepe_track_audio_with_raw(
         loud_p90 = float(np.percentile(rms_all, 90)) if len(rms_all) > 20 else float(np.max(rms_all))
         act_thr = max(5e-5, loud_p90 * 0.012)
         active_idx = np.nonzero(rms_all >= act_thr)[0]
+        _emit(
+            progress,
+            stage=stage,
+            percent=percent_start + span * 0.04,
+            message=f"Analyzing {len(active_idx)} active frames…",
+            eta_s=None,
+            cancel=cancel,
+        )
 
         prev_threads = None
         if device == "cpu":
@@ -1421,6 +1630,7 @@ def crepe_track_audio_with_raw(
                     with torch.inference_mode():
                         probs_t = torchcrepe.infer(batch_t, model=model, device=device)
                     probs_active[b0:b1] = probs_t.detach().float().cpu().numpy()
+                    _check_cancel(cancel)
 
                     frac = (bi + 1) / float(n_batches)
                     elapsed = time.perf_counter() - t0
@@ -1428,7 +1638,7 @@ def crepe_track_audio_with_raw(
                     _emit(
                         progress,
                         stage=stage,
-                        percent=percent_start + span * frac,
+                        percent=percent_start + span * (0.04 + 0.88 * frac),
                         message=f"CREPE {label} on {device}: {100.0 * frac:.0f}% ({b1}/{n_act} active frames)",
                         eta_s=remain if bi > 0 else None,
                         cancel=cancel,
@@ -1445,6 +1655,14 @@ def crepe_track_audio_with_raw(
                 except Exception:
                     pass
 
+        _emit(
+            progress,
+            stage=stage,
+            percent=percent_start + span * 0.94,
+            message="Stabilizing pitch contour…",
+            eta_s=None,
+            cancel=cancel,
+        )
         raw_dict = decode_crepe_posteriors_offline(
             probs_active,
             active_idx,
@@ -1455,6 +1673,7 @@ def crepe_track_audio_with_raw(
             fmax=fmax,
             sr=target_sr,
             hop_s=hop_s,
+            cancel_check=lambda: _check_cancel(cancel),
         )
         midis = finalize_pitch_curve(
             raw_dict["raw_hz"],
@@ -1465,6 +1684,7 @@ def crepe_track_audio_with_raw(
             fmin=fmin,
             fmax=fmax,
             hop_s=hop_s,
+            raw_odd=raw_dict.get("raw_odd"),
         )
         n_voiced = int(np.isfinite(midis).sum())
         elapsed = time.perf_counter() - t0
@@ -1589,11 +1809,16 @@ def crepe_track_audio(
 def _serialize_raw_dict(raw: dict[str, np.ndarray] | None) -> dict[str, list[float]] | None:
     if not raw or "raw_hz" not in raw or len(raw["raw_hz"]) == 0:
         return None
-    return {
+    out: dict[str, list[float]] = {
         "hz": np.round(np.asarray(raw["raw_hz"], dtype=np.float64), 2).tolist(),
         "conf": np.round(np.asarray(raw["raw_conf"], dtype=np.float64), 4).tolist(),
         "rms": np.round(np.asarray(raw["raw_rms"], dtype=np.float64), 5).tolist(),
     }
+    if raw.get("raw_odd") is not None and len(raw["raw_odd"]) == len(raw["raw_hz"]):
+        out["odd"] = np.round(np.asarray(raw["raw_odd"], dtype=np.float64), 4).tolist()
+    if raw.get("raw_sub") is not None and len(raw["raw_sub"]) == len(raw["raw_hz"]):
+        out["sub"] = np.round(np.asarray(raw["raw_sub"], dtype=np.float64), 4).tolist()
+    return out
 
 
 def _write_pitch_sidecar(
@@ -1623,6 +1848,7 @@ def _write_pitch_sidecar(
             "full_mix": str(full_path),
             "acapella": str(acapella_path) if acapella_path else None,
             "crepe_sensitivity": float(sensitivity),
+            "decoder_version": int(meta.get("decoder_version") or _DECODER_VERSION),
             "clip_start": meta.get("clip_start"),
             "clip_end": meta.get("clip_end"),
             "duration": float(meta.get("duration") or duration),
@@ -1644,25 +1870,32 @@ def _write_pitch_sidecar(
         return None
 
 
-def _load_raw_from_sidecar(full_path: Path) -> tuple[dict[str, np.ndarray] | None, dict[str, np.ndarray] | None]:
+def _load_raw_from_sidecar(
+    full_path: Path,
+) -> tuple[dict[str, np.ndarray] | None, dict[str, np.ndarray] | None, int]:
     sidecar = full_path.with_suffix(".pitch.json")
     if not sidecar.is_file():
-        return None, None
+        return None, None, 0
     try:
         data = json.loads(sidecar.read_text(encoding="utf-8"))
     except Exception:
-        return None, None
+        return None, None, 0
 
     def _decode(d: dict | None) -> dict[str, np.ndarray] | None:
         if not isinstance(d, dict) or not d.get("hz"):
             return None
-        return {
+        out = {
             "raw_hz": np.asarray(d["hz"], dtype=np.float64),
             "raw_conf": np.asarray(d["conf"], dtype=np.float64),
             "raw_rms": np.asarray(d["rms"], dtype=np.float64),
         }
+        if d.get("odd") is not None:
+            out["raw_odd"] = np.asarray(d["odd"], dtype=np.float64)
+        if d.get("sub") is not None:
+            out["raw_sub"] = np.asarray(d["sub"], dtype=np.float64)
+        return out
 
-    return _decode(data.get("full_raw")), _decode(data.get("acapella_raw"))
+    return _decode(data.get("full_raw")), _decode(data.get("acapella_raw")), int(data.get("decoder_version") or 0)
 
 
 def retrack_existing_job(
@@ -1672,7 +1905,7 @@ def retrack_existing_job(
     cancel: CancelFlag = None,
     sensitivity: float = 0.55,
 ) -> OfflineJobResult:
-    """Instant sensitivity Re-Track using cached raw CREPE outputs (falls back cleanly for legacy caches)."""
+    """Instant sensitivity Re-Track using cached raw CREPE outputs (upgrades legacy caches automatically)."""
     from .pitch_post import finalize_pitch_curve
 
     _check_cancel(cancel)
@@ -1683,10 +1916,12 @@ def retrack_existing_job(
     acapella_path = result.acapella_path
     full_raw = result.full_raw
     aca_raw = result.acapella_raw
-    if full_raw is None and aca_raw is None:
-        s_full, s_aca = _load_raw_from_sidecar(full_path)
+    decoder_ver = int((result.meta or {}).get("decoder_version") or 0)
+    if (full_raw is None and aca_raw is None) or decoder_ver < _DECODER_VERSION:
+        s_full, s_aca, s_ver = _load_raw_from_sidecar(full_path)
         full_raw = full_raw or s_full
         aca_raw = aca_raw or s_aca
+        decoder_ver = max(decoder_ver, s_ver)
 
     aca_t = result.acapella_t
     aca_midi = result.acapella_midi
@@ -1701,12 +1936,13 @@ def retrack_existing_job(
         len(full_t) == 0
         or (full_raw is not None and len(full_t) == len(full_raw["raw_hz"]))
     )
+    decoder_up_to_date = decoder_ver >= _DECODER_VERSION
 
-    if (can_fast_aca or can_fast_full) and (aca_raw is not None or full_raw is not None):
+    if decoder_up_to_date and (can_fast_aca or can_fast_full) and (aca_raw is not None or full_raw is not None):
         _emit(
             progress,
             stage="track",
-            percent=40.0,
+            percent=20.0,
             message=f"Updating curve at {100 * sensitivity:.0f}% sensitivity…",
             eta_s=0.0,
             cancel=cancel,
@@ -1718,7 +1954,16 @@ def retrack_existing_job(
                 aca_raw["raw_rms"],
                 sensitivity=sensitivity,
                 is_acapella=True,
+                raw_odd=aca_raw.get("raw_odd"),
             )
+        _emit(
+            progress,
+            stage="track",
+            percent=70.0,
+            message="Finalizing pitch contour…",
+            eta_s=0.0,
+            cancel=cancel,
+        )
         if full_raw is not None and len(full_t) == len(full_raw["raw_hz"]):
             full_midi = finalize_pitch_curve(
                 full_raw["raw_hz"],
@@ -1726,6 +1971,7 @@ def retrack_existing_job(
                 full_raw["raw_rms"],
                 sensitivity=sensitivity,
                 is_acapella=False,
+                raw_odd=full_raw.get("raw_odd"),
             )
     else:
         _emit(
@@ -1737,10 +1983,10 @@ def retrack_existing_job(
             cancel=cancel,
         )
         if full_audio is None:
-            full_audio, sr = load_audio_mono(full_path)
+            full_audio, sr = load_audio_mono(full_path, cancel=cancel)
         if acapella_path is not None and Path(acapella_path).is_file():
             if aca_audio is None:
-                aca_audio, sr_a = load_audio_mono(acapella_path)
+                aca_audio, sr_a = load_audio_mono(acapella_path, cancel=cancel)
                 if int(sr_a) != int(sr):
                     aca_audio = resample_mono(aca_audio, int(sr_a), int(sr))
             _check_cancel(cancel)
@@ -1778,6 +2024,7 @@ def retrack_existing_job(
 
     meta = dict(result.meta or {})
     meta["crepe_sensitivity"] = float(sensitivity)
+    meta["decoder_version"] = _DECODER_VERSION
     meta["retracked"] = True
     dur = float(meta.get("duration") or ((len(full_audio) / float(sr)) if full_audio is not None else 0.0))
     sidecar = _write_pitch_sidecar(
@@ -1850,7 +2097,7 @@ def _finish_separate_and_track(
     from .library import register_job_result
 
     # Decode source audio ONCE in stereo; derive mono full mix directly in memory
-    stereo_full, sr = load_audio_stereo(full_path)
+    stereo_full, sr = load_audio_stereo(full_path, cancel=cancel)
     full_audio = np.mean(stereo_full, axis=0, dtype=np.float32)
     acapella_path = None
     aca_audio = None
@@ -1877,7 +2124,9 @@ def _finish_separate_and_track(
         )
         if reuse_aca:
             try:
-                _ = probe_audio_info(existing_aca)
+                _ = probe_audio_info(existing_aca, cancel=cancel)
+            except JobCancelled:
+                raise
             except Exception:
                 reuse_aca = False
 
@@ -1891,7 +2140,7 @@ def _finish_separate_and_track(
                 cancel=cancel,
             )
             acapella_path = existing_aca
-            aca_audio, sr_a = load_audio_mono(acapella_path)
+            aca_audio, sr_a = load_audio_mono(acapella_path, cancel=cancel)
             if int(sr_a) != int(sr):
                 aca_audio = resample_mono(aca_audio, int(sr_a), int(sr))
                 try:
@@ -1959,6 +2208,7 @@ def _finish_separate_and_track(
 
     _check_cancel(cancel)
     meta["crepe_sensitivity"] = float(sensitivity)
+    meta["decoder_version"] = _DECODER_VERSION
     dur = float(meta.get("duration") or (len(full_audio) / float(sr)))
     sidecar = _write_pitch_sidecar(
         full_path=full_path,
@@ -2063,9 +2313,11 @@ def run_offline_job(
             try:
                 prev = json.loads(Path(hist.pitch_json).read_text(encoding="utf-8"))
                 prev_s = float(prev.get("crepe_sensitivity", -1))
+                prev_ver = int(prev.get("decoder_version") or 0)
             except Exception:
                 prev_s = -1.0
-            if abs(prev_s - sensitivity) < 0.02:
+                prev_ver = 0
+            if prev_ver >= _DECODER_VERSION and abs(prev_s - sensitivity) < 0.02:
                 _emit(
                     progress,
                     stage="done",
@@ -2186,9 +2438,11 @@ def run_local_file_job(
             s0 = 0.0
         if s1 is None:
             try:
-                s1, _ = probe_audio_info(src)
+                s1, _ = probe_audio_info(src, cancel=cancel)
+            except JobCancelled:
+                raise
             except Exception:
-                audio_tmp, sr_tmp = load_audio_mono(src)
+                audio_tmp, sr_tmp = load_audio_mono(src, cancel=cancel)
                 s1 = len(audio_tmp) / float(sr_tmp)
         if s1 <= s0:
             raise ValueError("End time must be after start time.")
@@ -2211,15 +2465,17 @@ def run_local_file_job(
                 shutil.copy2(src, dest)
             full_path = dest
         else:
-            audio_tmp, sr_tmp = load_audio_mono(src)
+            audio_tmp, sr_tmp = load_audio_mono(src, cancel=cancel)
             dest = out_dir / f"{safe}_{fid}_full.wav"
             save_wav(dest, audio_tmp, sr_tmp)
             full_path = dest
 
     try:
-        dur, sr = probe_audio_info(full_path)
+        dur, sr = probe_audio_info(full_path, cancel=cancel)
+    except JobCancelled:
+        raise
     except Exception:
-        audio_tmp, sr = load_audio_mono(full_path)
+        audio_tmp, sr = load_audio_mono(full_path, cancel=cancel)
         dur = len(audio_tmp) / float(sr)
 
     title_out = (

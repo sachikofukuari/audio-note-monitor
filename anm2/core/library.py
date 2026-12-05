@@ -364,6 +364,8 @@ def load_entry_as_result(entry: HistoryEntry) -> OfflineJobResult:
         sr = int(data.get("sample_rate") or sr)
         if data.get("crepe_sensitivity") is not None:
             extra_meta["crepe_sensitivity"] = float(data["crepe_sensitivity"])
+        if data.get("decoder_version") is not None:
+            extra_meta["decoder_version"] = int(data["decoder_version"])
 
         def _arr(key_t: str, key_m: str):
             ts = data.get(key_t) or []
@@ -377,11 +379,16 @@ def load_entry_as_result(entry: HistoryEntry) -> OfflineJobResult:
         def _raw_dict(key_r: str) -> dict[str, np.ndarray] | None:
             d = data.get(key_r)
             if isinstance(d, dict) and d.get("hz"):
-                return {
+                out = {
                     "raw_hz": np.asarray(d["hz"], dtype=np.float64),
                     "raw_conf": np.asarray(d["conf"], dtype=np.float64),
                     "raw_rms": np.asarray(d["rms"], dtype=np.float64),
                 }
+                if d.get("odd") is not None:
+                    out["raw_odd"] = np.asarray(d["odd"], dtype=np.float64)
+                if d.get("sub") is not None:
+                    out["raw_sub"] = np.asarray(d["sub"], dtype=np.float64)
+                return out
             return None
 
         full_t, full_midi = _arr("full_t", "full_midi")
