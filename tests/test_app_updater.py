@@ -571,6 +571,24 @@ class AppUpdaterTests(unittest.TestCase):
                 httpd.server_close()
                 rel_srv.close()
 
+    def test_web_hub_quit_callback_and_cancel_on_shutdown(self) -> None:
+        from anm2.bridge.web_host import WebBridgeHub
+
+        hub = WebBridgeHub()
+        called = threading.Event()
+        hub.set_quit_callback(called.set)
+        try:
+            with mock.patch("os._exit") as mock_exit:
+                hub._fanout_emit({"event": "app_update_ready_to_restart", "version": "1.1.0"})
+                self.assertTrue(called.wait(timeout=2.0), "quit callback was not invoked cleanly")
+                hub.shutdown()
+                import time
+
+                time.sleep(0.2)
+                mock_exit.assert_not_called()
+        finally:
+            hub.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

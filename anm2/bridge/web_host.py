@@ -67,6 +67,7 @@ class WebBridgeHub:
         self._ever_connected = False
         self._cmd_lock = threading.Lock()
         self._shutting_down = False
+        self._exit_cancel = threading.Event()
         self._quit_cb = None
         self.auth_token = secrets.token_urlsafe(32)
         self.server = BridgeServer(_DevNullStream())
@@ -118,16 +119,18 @@ class WebBridgeHub:
                     except Exception:
                         pass
 
-        if payload.get("event") == "app_update_ready_to_restart":
+        if payload.get("event") == "app_update_ready_to_restart" and self._quit_cb is not None:
             def _restart_exit() -> None:
-                time.sleep(0.35)
+                if self._exit_cancel.wait(0.35):
+                    return
                 cb = self._quit_cb
                 if cb is not None:
                     try:
                         cb()
                     except Exception:
                         pass
-                time.sleep(2.5)
+                if self._exit_cancel.wait(2.5) or self._shutting_down:
+                    return
                 try:
                     self.shutdown()
                 except Exception:
@@ -144,6 +147,7 @@ class WebBridgeHub:
         if self._shutting_down:
             return
         self._shutting_down = True
+        self._exit_cancel.set()
         try:
             self.server.shutdown()
         except Exception:
@@ -713,6 +717,7 @@ def launch_windows_webui() -> bool:
         # Tier 3: Default Windows browser fallback
         if sys.platform == "win32" or engine_pref == "browser":
             try:
+                hub.set_quit_callback(hub.shutdown)
                 if webbrowser.open(url):
                     if _wait_for_sse_session(hub, connect_timeout_s=15.0, idle_grace_s=8.0):
                         return True
